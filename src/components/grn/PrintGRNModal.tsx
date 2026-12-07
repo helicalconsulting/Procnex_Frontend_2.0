@@ -6,6 +6,7 @@ import { useCurrency } from '../shared/CurrencyMaster';
 import { printElementInIframe } from '../../utils/pdfDownload';
 import procnexLogo from '../../assets/procnex.png';
 import defaultHeliflowLogo from '../../assets/heliflow.png';
+import { FlexiFieldsReadOnlySection, type FlexiFieldEntry } from '../shared/DataEntryFlexiFields';
 import './PrintGRNModal.css';
 
 export interface GRNPrintItem {
@@ -42,6 +43,7 @@ export interface GRNPrintData {
   storeLocation?: string;
   notes?: string;
   status?: string;
+  flexiFields?: FlexiFieldEntry[] | null;
   items?: GRNPrintItem[];
   lineItems?: GRNPrintItem[];
   purchaseOrder?: any;
@@ -442,6 +444,8 @@ export function PrintGRNModal({
               <div>{data.notes}</div>
             </div>
           )}
+
+          <FlexiFieldsReadOnlySection fields={data.flexiFields} className="mt-3" />
         </div>
       </div>
     </div>,

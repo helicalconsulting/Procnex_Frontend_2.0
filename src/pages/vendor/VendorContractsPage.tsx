@@ -59,7 +59,7 @@ export default function VendorContractsPage() {
       active: contracts.filter((contract) =>
         ['VENDOR_SIGNED', 'ACCEPTED', 'COMPLETED', 'ACTIVE'].includes(contract.status)
       ).length,
-      totalValue: contracts.reduce((sum, contract) => sum + convert(contract.contractValue, contract.currency || companyDefaultCurrency, companyDefaultCurrency), 0),
+      totalValue: contracts.reduce((sum, contract) => sum + convert(contract.contractValue, contract.currency || companyDefaultCurrency, companyDefaultCurrency, { documentType: 'CONTRACT', documentId: contract.id }), 0),
     }),
     [contracts, convert, companyDefaultCurrency]
   );

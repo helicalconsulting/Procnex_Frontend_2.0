@@ -340,7 +340,7 @@ export default function POCreationListPage() {
     () => requisitions.reduce((acc, r) => {
       const amt = Number(r.grandTotal || r.totalAmount || 0);
       const fromCurr = r.currency || companyDefaultCurrency;
-      return acc + (convert ? convert(amt, fromCurr, companyDefaultCurrency) : amt);
+      return acc + (convert ? convert(amt, fromCurr, companyDefaultCurrency, { documentType: 'PO', documentId: r.id }) : amt);
     }, 0),
     [requisitions, convert, companyDefaultCurrency]
   );

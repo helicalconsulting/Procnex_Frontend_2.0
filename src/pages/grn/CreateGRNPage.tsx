@@ -41,6 +41,11 @@ import { Input, Textarea } from '../../components/ui/input';
 import { PageFrame, PageLead } from '../../components/ui/product';
 import { cn } from '../../lib/utils';
 import { PrintGRNModal } from '../../components/grn/PrintGRNModal';
+import {
+  DataEntryFlexiFields,
+  validateDataEntryFlexiFields,
+  type FlexiFieldEntry,
+} from '../../components/shared/DataEntryFlexiFields';
 
 interface LineItemState {
   id: string;
@@ -254,6 +259,7 @@ export default function CreateGRNPage() {
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
   const [loadingWarehouses, setLoadingWarehouses] = useState<boolean>(false);
   const [notes, setNotes] = useState<string>('');
+  const [flexiFields, setFlexiFields] = useState<FlexiFieldEntry[]>([]);
   const [attachments, setAttachments] = useState<{ id: string; name: string; size: string }[]>([]);
   const [showPrintModal, setShowPrintModal] = useState<boolean>(false);
 
@@ -1008,6 +1014,12 @@ export default function CreateGRNPage() {
       return false;
     }
 
+    const flexiErr = validateDataEntryFlexiFields(flexiFields);
+    if (flexiErr) {
+      setErrorMsg(flexiErr);
+      return false;
+    }
+
     return true;
   };
 
@@ -1042,6 +1054,7 @@ export default function CreateGRNPage() {
         receivedDate,
         notes: `${notes} (Location: ${warehouseLocation})`,
         items: payloadItems,
+        flexiFields: flexiFields.length > 0 ? flexiFields : undefined,
       });
 
       // Immediately invalidate and trigger fresh refetch across all service caches
@@ -1732,6 +1745,14 @@ export default function CreateGRNPage() {
                 ))}
               </div>
             )}
+
+            <DataEntryFlexiFields
+              formKey="grn"
+              formLabel="Goods Received Note (GRN)"
+              fields={flexiFields}
+              onChange={setFlexiFields}
+              compact
+            />
           </Card>
 
           {/* Totals Summary */}
@@ -1837,6 +1858,7 @@ export default function CreateGRNPage() {
             vendorAddress: selectedPO?.vendor?.address,
             vendorGstVat: selectedPO?.vendor?.gstNumber || selectedPO?.vendor?.taxId,
             notes,
+            flexiFields: flexiFields.length > 0 ? flexiFields : undefined,
             status: isSelectedPoAlreadyReceived ? 'RECEIVED' : 'VERIFIED & RECORDED',
             items: lineItems.map((li, idx) => {
               const accQty = Number(li.acceptedQty !== '' ? li.acceptedQty : (li.receivedQty !== '' ? li.receivedQty : li.orderedQty));

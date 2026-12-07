@@ -68,6 +68,7 @@ export interface CreateRfqPayload {
   bidBondMinValue?: number;
   bidBondMinCurrency?: string;
   bidBondMinValidity?: number;
+  flexiFields?: Array<{ fieldKey: string; label: string; fieldType: string; value: string; options?: string[]; attachment?: any }>;
 }
 
 /** Returns the company-scoped localStorage key for deleted RFQ IDs */

@@ -254,6 +254,7 @@ export default function CompanyGRNListPage() {
 
     const unsubGrn = sseClient.on('grn_created', handleRefresh);
     const unsubPo = sseClient.on('po_status_changed', handleRefresh);
+    const unsubNotif = sseClient.on('notification', handleRefresh);
 
     window.addEventListener('heliflow:grn-updated', handleRefresh);
     window.addEventListener('heliflow:po-updated', handleRefresh);
@@ -265,6 +266,7 @@ export default function CompanyGRNListPage() {
       if (timer) clearTimeout(timer);
       unsubGrn();
       unsubPo();
+      unsubNotif();
       window.removeEventListener('heliflow:grn-updated', handleRefresh);
       window.removeEventListener('heliflow:po-updated', handleRefresh);
       window.removeEventListener('heliflow:dispatch-note-created', handleRefresh);
@@ -460,8 +462,12 @@ export default function CompanyGRNListPage() {
         s === 'SENT_TO_VENDOR' ||
         s === 'PROCESSING' ||
         s === 'SHIPPED' ||
+        s === 'DELIVERED' ||
+        s === 'INVOICED' ||
+        s === 'PARTIALLY_RECEIVED' ||
         s === 'GRN_RECEIVED' ||
         s === 'ISSUED' ||
+        s === 'COMPLETED' ||
         s === 'APPROVED_BY_ADMIN' ||
         s.includes('APPROVED');
 
@@ -593,8 +599,12 @@ export default function CompanyGRNListPage() {
         s === 'SENT_TO_VENDOR' ||
         s === 'PROCESSING' ||
         s === 'SHIPPED' ||
+        s === 'DELIVERED' ||
+        s === 'INVOICED' ||
+        s === 'PARTIALLY_RECEIVED' ||
         s === 'GRN_RECEIVED' ||
         s === 'ISSUED' ||
+        s === 'COMPLETED' ||
         s === 'APPROVED_BY_ADMIN' ||
         s.includes('APPROVED');
 
@@ -978,6 +988,32 @@ export default function CompanyGRNListPage() {
                         </td>
                         <td className="px-5 py-4 text-right">
                           <div className="flex items-center justify-end gap-2">
+                            {(() => {
+                              const grnPoIdKey = String(grn.poId || grn.purchaseOrder?.id || '').toLowerCase().trim();
+                              const grnPoNumKey = String(grn.purchaseOrder?.poNumber || '').toLowerCase().trim();
+                              const grnInbound = inboundShipmentMap.get(grnPoIdKey) || inboundShipmentMap.get(grnPoNumKey);
+                              if (!grnInbound?.hasPendingDispatch) return null;
+                              const nextPendingDn = grnInbound.pendingDispatches?.[0] || '';
+                              const dnQuery = nextPendingDn ? `&dnId=${encodeURIComponent(nextPendingDn)}` : '';
+                              return (
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  disabled={!canCreateGRN}
+                                  className="gap-1.5 font-semibold text-xs border-amber-500/40 bg-amber-500/10 text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
+                                  onClick={() =>
+                                    navigate(
+                                      `/procurement/create-grn?poId=${encodeURIComponent(
+                                        String(grn.poId || grn.purchaseOrder?.id || grn.purchaseOrder?.poNumber || '')
+                                      )}${dnQuery}`
+                                    )
+                                  }
+                                  title={`Record GRN for pending dispatch ${nextPendingDn}`}
+                                >
+                                  <Plus className="size-3.5" /> Record Next GRN
+                                </Button>
+                              );
+                            })()}
                             <Button
                               variant="outline"
                               size="sm"

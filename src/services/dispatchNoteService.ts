@@ -1,5 +1,6 @@
 import { apiRequest } from '../api/client';
 import { USE_MOCK } from '../config/mock';
+import type { FlexiFieldEntry } from '../components/shared/DataEntryFlexiFields';
 
 export interface DispatchNoteItem {
   id?: string;
@@ -42,6 +43,7 @@ export interface DispatchNote {
   status: 'DRAFT' | 'SUBMITTED' | 'IN_TRANSIT' | 'RECEIVED' | 'CANCELLED';
   items: DispatchNoteItem[];
   attachments?: any[];
+  flexiFields?: FlexiFieldEntry[] | null;
   createdAt: string;
   updatedAt?: string;
   purchaseOrder?: {
@@ -73,6 +75,7 @@ export interface CreateDispatchNotePayload {
   notes?: string;
   items: DispatchNoteItem[];
   attachments?: any[];
+  flexiFields?: FlexiFieldEntry[] | null;
   isDraft?: boolean;
 }
 

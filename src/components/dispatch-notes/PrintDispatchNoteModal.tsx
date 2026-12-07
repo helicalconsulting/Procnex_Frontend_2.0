@@ -5,6 +5,7 @@ import { useBranding } from '../../context/BrandingContext';
 import { printElementInIframe } from '../../utils/pdfDownload';
 import procnexLogo from '../../assets/procnex.png';
 import defaultHeliflowLogo from '../../assets/heliflow.png';
+import { FlexiFieldsReadOnlySection, type FlexiFieldEntry } from '../shared/DataEntryFlexiFields';
 import './PrintDispatchNoteModal.css';
 
 export interface DispatchNotePrintItem {
@@ -46,6 +47,7 @@ export interface DispatchNotePrintData {
   status?: string;
   items?: DispatchNotePrintItem[];
   lineItems?: DispatchNotePrintItem[];
+  flexiFields?: FlexiFieldEntry[] | null;
   purchaseOrder?: any;
 }
 
@@ -414,6 +416,8 @@ export function PrintDispatchNoteModal({
                 'Material must be accompanied by this original delivery challan. Inspect packages for seal integrity upon arrival. Any transit damages or seal discrepancies must be endorsed immediately on LR.'}
             </div>
           </div>
+
+          <FlexiFieldsReadOnlySection fields={data.flexiFields} className="mt-3" />
         </div>
       </div>
     </div>,

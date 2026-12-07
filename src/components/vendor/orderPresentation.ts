@@ -1,7 +1,26 @@
 import type { VendorOrderMock } from '@/mocks/vendorPortal.mock';
 
 export type OrderFilter = 'ACTIVE' | 'RECEIVED' | 'CANCELLED' | null;
+export type OrderFulfillmentFilter = 'ALL' | 'INVOICE_PENDING' | 'DISPATCH_PENDING' | 'BOTH_PENDING' | 'COMPLETED';
 export type OrderSort = 'newest' | 'delivery' | 'value';
+
+export function getOrderPendingFlags(order: VendorOrderMock) {
+  const state = orderState(order.status);
+  const allowed = order.vendorFulfillmentAllowed || 'DISPATCH_AND_INVOICE';
+  const hasInvoice = Boolean(order.hasInvoice) || state.value === 'INVOICED';
+  const hasDispatch = Boolean(order.hasDispatch) || ['SHIPPED', 'DELIVERED', 'GRN_RECEIVED'].includes(state.value);
+
+  const invoicePending =
+    typeof order.invoicePending === 'boolean'
+      ? order.invoicePending
+      : !state.cancelled && allowed !== 'DISPATCH_ONLY' && !hasInvoice;
+  const dispatchPending =
+    typeof order.dispatchPending === 'boolean'
+      ? order.dispatchPending
+      : !state.cancelled && allowed !== 'INVOICE_ONLY' && !hasDispatch;
+
+  return { invoicePending, dispatchPending, allowed };
+}
 
 /** Receipt and invoicing are distinct: an invoice alone does not prove delivery. */
 export function orderState(status?: string) {
@@ -25,11 +44,25 @@ function dateValue(value?: string) {
   return Number.isFinite(date) ? date : null;
 }
 
-export function selectOrders(orders: VendorOrderMock[], query: string, filter: OrderFilter, sort: OrderSort, orderValue: (order: VendorOrderMock) => number) {
+export function selectOrders(
+  orders: VendorOrderMock[],
+  query: string,
+  filter: OrderFilter,
+  sort: OrderSort,
+  orderValue: (order: VendorOrderMock) => number,
+  fulfillmentFilter: OrderFulfillmentFilter = 'ALL'
+) {
   const text = query.trim().toLowerCase();
   return orders.filter(order => {
     const state = orderState(order.status);
     if (filter === 'ACTIVE' && !state.active || filter === 'RECEIVED' && !state.received || filter === 'CANCELLED' && !state.cancelled) return false;
+    if (fulfillmentFilter !== 'ALL') {
+      const { invoicePending, dispatchPending } = getOrderPendingFlags(order);
+      if (fulfillmentFilter === 'INVOICE_PENDING' && !invoicePending) return false;
+      if (fulfillmentFilter === 'DISPATCH_PENDING' && !dispatchPending) return false;
+      if (fulfillmentFilter === 'BOTH_PENDING' && !(invoicePending && dispatchPending)) return false;
+      if (fulfillmentFilter === 'COMPLETED' && (invoicePending || dispatchPending || state.cancelled)) return false;
+    }
     return !text || [order.poNumber, order.rfqNumber, order.buyerCompany, order.buyerName, ...order.items.map(item => item.name)]
       .some(value => (value || '').toLowerCase().includes(text));
   }).sort((a, b) => {

@@ -292,8 +292,8 @@ export default function VendorPaymentsPage() {
     const invList = normalizedInvoices;
     const payList = payments || [];
 
-    const totalInvoiced = invList.reduce((acc, inv) => acc + convert(inv.totalAmount || inv.amount || 0, (inv as any).currency || companyDefaultCurrency, displayCurrency), 0);
-    const totalReceived = payList.reduce((acc, pay) => acc + convert(pay.amount || 0, (pay as any).currency || companyDefaultCurrency, displayCurrency), 0);
+    const totalInvoiced = invList.reduce((acc, inv) => acc + convert(inv.totalAmount || inv.amount || 0, (inv as any).currency || companyDefaultCurrency, displayCurrency, { documentType: 'PI', documentId: inv.id }), 0);
+    const totalReceived = payList.reduce((acc, pay) => acc + convert(pay.amount || 0, (pay as any).currency || companyDefaultCurrency, displayCurrency, { documentType: 'VOUCHER', documentId: pay.id }), 0);
     const pendingBalance = Math.max(0, totalInvoiced - totalReceived);
     const fullyPaidInvoices = invList.filter((inv) => inv.status === 'PAID').length;
 
@@ -407,7 +407,7 @@ export default function VendorPaymentsPage() {
     return filteredInvoices.slice(start, start + pageSize);
   }, [filteredInvoices, invoicesPage, pageSize]);
 
-  const amount = (val: number, fromCurrency?: string) => formatAmount(convert(val, fromCurrency || companyDefaultCurrency, displayCurrency), displayCurrency);
+  const amount = (val: number, fromCurrency?: string) => formatAmount(convert(val, fromCurrency || companyDefaultCurrency, displayCurrency, { documentType: 'VOUCHER' }), displayCurrency);
   const formatDate = (dateStr?: string) => {
     if (!dateStr) return '—';
     const d = new Date(dateStr);

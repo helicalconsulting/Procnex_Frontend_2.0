@@ -168,7 +168,7 @@ export default function NewOnboardingPage() {
     const clean = roleStr.toLowerCase().trim();
     return clean === 'super admin' || clean === 'superadmin' || clean === 'administrator' || clean === 'admin';
   });
-  const canCreateOnboarding = isSuperAdmin && hasPermission('New Onboarding', 'canCreate');
+  const canCreateOnboarding = hasPermission('New Onboarding', 'canCreate');
   const { data: invitations, loading, error, reload } = useServiceData(
     () => isSuperAdmin ? procurementService.listInvitations() : Promise.resolve([]),
     [] as VendorInvitationRow[],
@@ -186,7 +186,13 @@ export default function NewOnboardingPage() {
         reload();
       }
     });
-    return () => unsubscribe();
+    const unsubDeleted = sseClient.on('vendor_deleted', () => reload());
+    const unsubQueueUpdated = sseClient.on('vendor_queue_updated', () => reload());
+    return () => {
+      unsubscribe();
+      unsubDeleted();
+      unsubQueueUpdated();
+    };
   }, [reload]);
 
   // ── Periodic auto-refresh ────────────────────────────────────────────
@@ -401,7 +407,7 @@ export default function NewOnboardingPage() {
     companyName: string;
     items?: Array<{ itemCode: string; itemName: string }>;
     docNames?: string[];
-    flexiFields?: Array<{ fieldKey?: string; label: string; fieldType: string }>;
+    flexiFields?: Array<{ fieldKey?: string; label: string; fieldType: string; options?: string[]; validationRules?: import('../../services/companySettingsService').FlexiFieldValidationRules | null }>;
     flexiFieldValues?: Record<string, any>;
   } | null>(null);
 
@@ -753,11 +759,18 @@ export default function NewOnboardingPage() {
       }
     }
     setFormError(null);
-    try { await verifyPhone(); }
-    catch (err) {
-      const message = err instanceof Error ? err.message : 'Unable to verify the phone number. Please try again.';
-      setPhoneError(message); setFormError(message);
-      return;
+    if (contactPhone.trim()) {
+      setCheckingPhone(true);
+      try {
+        await verifyPhone();
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Unable to verify the phone number. Please try again.';
+        setPhoneError(message);
+        setFormError(message);
+        return;
+      } finally {
+        setCheckingPhone(false);
+      }
     }
     setShowPreSendConfidenceModal(true);
     setAuditLoading(true);
@@ -998,7 +1011,13 @@ export default function NewOnboardingPage() {
         notes: notes.trim() || undefined,
         documentIds: selectedDocIds.length > 0 ? selectedDocIds : undefined,
         flexiFields: onboardingFlexiFields.length > 0
-          ? onboardingFlexiFields.map((f) => ({ fieldKey: f.fieldKey || '', label: f.label, fieldType: f.fieldType, options: f.options }))
+          ? onboardingFlexiFields.map((f) => ({
+              fieldKey: f.fieldKey || '',
+              label: f.label,
+              fieldType: f.fieldType,
+              options: f.options,
+              validationRules: f.validationRules ?? undefined,
+            }))
           : undefined,
         ndaMndaRequired: (ndaRequired && mndaRequired) || undefined,
         ndaRequired: ndaRequired || undefined,
@@ -1283,7 +1302,7 @@ export default function NewOnboardingPage() {
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
         {/* Left Column (60%): Grouped Form Sections */}
         <div className="lg:col-span-7">
-          <form onSubmit={handleSendInviteClick} className="space-y-5">
+          <form onSubmit={handleSendInviteClick} noValidate className="space-y-5">
             {sentSuccess && (
               <MessageStrip type="success" compact onClose={() => setSentSuccess('')} autoHideMs={4000}>
                 {sentSuccess}
@@ -1784,6 +1803,12 @@ export default function NewOnboardingPage() {
                 </p>
               </div>
 
+              {formError && (
+                <MessageStrip type="error" compact onClose={() => setFormError(null)}>
+                  {formError}
+                </MessageStrip>
+              )}
+
               <button
                 type="submit"
                 disabled={sending || checkingPhone || auditLoading || !canCreateOnboarding}
@@ -1793,6 +1818,8 @@ export default function NewOnboardingPage() {
               >
                 {sending ? (
                   <span className="onb-form-submit__pulse">Sending...</span>
+                ) : checkingPhone ? (
+                  <span className="onb-form-submit__pulse">Verifying Phone...</span>
                 ) : (
                   <><Send size={16} /> Send Invitation Email</>
                 )}
@@ -3391,7 +3418,11 @@ export default function NewOnboardingPage() {
                               </a>
                             ) : f.fieldType === 'checkbox' ? (
                               <span style={{ color: 'var(--text-primary)', fontWeight: 600 }}>
-                                {value === 'Yes' || value === 'true' || value === true ? '✓ Yes' : '✗ No'}
+                                {f.options && f.options.length > 1
+                                  ? (String(value || '').trim() || 'None selected')
+                                  : (value === 'Yes' || value === 'true' || value === true
+                                      ? `✓ Yes${f.options?.[0] ? ` (${f.options[0]})` : ''}`
+                                      : `✗ No${f.options?.[0] ? ` (${f.options[0]})` : ''}`)}
                               </span>
                             ) : f.fieldType === 'date' && typeof value === 'string' && value && !isNaN(new Date(value).getTime()) ? (
                               <span style={{ color: 'var(--text-primary)', fontWeight: 600 }}>

@@ -51,7 +51,7 @@ import {
 import TablePagination from '../../components/shared/TablePagination';
 import { MessageStrip } from '../../components/shared/MessageStrip';
 import { TableSkeleton } from '../../components/shared/Skeleton';
-import { useCurrency, CurrencySelector } from '../../components/shared/CurrencyMaster';
+import { useCurrency, CurrencySelector, DocumentExchangeRateHint } from '../../components/shared/CurrencyMaster';
 import { useBranding } from '../../context/BrandingContext';
 import { useSuccessModal } from '../../context/SuccessModalContext';
 import defaultHeliflowLogo from '../../assets/heliflow.png';
@@ -66,6 +66,7 @@ import { MetricCard, PageFrame, PageLead } from '../../components/ui/product';
 import { cn } from '../../lib/utils';
 import ActionSendingOverlay from '../../components/shared/ActionSendingOverlay';
 import InvoiceDocumentViewerModal from '../../components/invoices/InvoiceDocumentViewerModal';
+import { DataEntryFlexiFields, normalizeFlexiFieldList, validateDataEntryFlexiFields, type FlexiFieldEntry } from '../../components/shared/DataEntryFlexiFields';
 import '../../components/purchase-orders/PurchaseOrderDocument.css';
 import './CreatePurchaseInvoicePage.css';
 
@@ -219,7 +220,7 @@ export default function CreatePurchaseInvoicePage() {
   const [showModeModal, setShowModeModal] = useState<boolean>(false);
 
   // Invoices list for management table
-  const { data: invoicesList, loading: invoicesLoading, reload: refetchInvoices } = useServiceData(
+  const { data: invoicesList, loading: invoicesLoading, forceRefresh: refetchInvoices } = useServiceData(
     () => invoiceService.list({ limit: 100 }),
     [] as APInvoice[],
     [],
@@ -471,10 +472,11 @@ export default function CreatePurchaseInvoicePage() {
     }
   }, [companyDefaultCurrency]);
   const [notes, setNotes] = useState<string>('');
+  const [flexiFields, setFlexiFields] = useState<FlexiFieldEntry[]>([]);
 
   // Line items state with 3-Quantity matching (PO Qty, GRN Qty, Supplier Qty)
   const [lineItems, setLineItems] = useState<LineItem[]>([
-    { id: 1, itemCode: 'ITM-001', itemName: '', description: '', poQty: 0, grnQty: 0, supplierQty: 1, unitPrice: '', taxPercent: 18 },
+    { id: 1, itemCode: 'ITM-001', itemName: '', description: '', poQty: 0, grnQty: 0, supplierQty: 1, unitPrice: '', taxPercent: 0 },
   ]);
 
   // Attachments state
@@ -557,6 +559,7 @@ export default function CreatePurchaseInvoicePage() {
     if (inv.comments) {
       setNotes(inv.comments);
     }
+    setFlexiFields(normalizeFlexiFieldList((inv as any).flexiFields));
     if (inv.attachments && Array.isArray(inv.attachments)) {
       setAttachments(inv.attachments);
     } else if (inv.invoiceNumber) {
@@ -728,7 +731,13 @@ export default function CreatePurchaseInvoicePage() {
       // If we are currently editing an invoice that belongs to this GRN, keep it visible
       if (editingInvoiceId) {
         const curInv = (invoicesList || []).find((i) => String(i.id) === String(editingInvoiceId));
-        if (curInv && (String(curInv.grnId) === String(g.id) || String(curInv.grnId) === String(g.grnNumber))) {
+        if (
+          curInv &&
+          (String(curInv.grnId) === String(g.id) ||
+            String(curInv.grnId) === String(g.grnNumber) ||
+            (Array.isArray(curInv.grnIds) &&
+              curInv.grnIds.some((id: any) => String(id) === String(g.id) || String(id) === String(g.grnNumber))))
+        ) {
           return true;
         }
       }
@@ -893,7 +902,7 @@ export default function CreatePurchaseInvoicePage() {
       setSelectedGrnId('');
       setSelectedGrnIds([]);
       setLineItems([
-        { id: Date.now(), itemCode: 'ITM-001', itemName: '', description: '', poQty: 0, grnQty: 0, supplierQty: 1, unitPrice: '', taxPercent: 18 },
+        { id: Date.now(), itemCode: 'ITM-001', itemName: '', description: '', poQty: 0, grnQty: 0, supplierQty: 1, unitPrice: '', taxPercent: 0 },
       ]);
     }
   }, [invoiceBasis]);
@@ -1190,7 +1199,7 @@ export default function CreatePurchaseInvoicePage() {
                 grnQty: rec,
                 supplierQty: acc,
                 unitPrice: Number(gi.unitPrice || 0),
-                taxPercent: 18,
+                taxPercent: typeof gi.taxPercent === 'number' ? gi.taxPercent : (typeof gi.taxRate === 'number' ? gi.taxRate : 0),
               });
             }
           });
@@ -1228,7 +1237,7 @@ export default function CreatePurchaseInvoicePage() {
                 grnQty: rec,
                 supplierQty: acc,
                 unitPrice: price,
-                taxPercent: 18,
+                taxPercent: typeof gi.taxPercent === 'number' ? gi.taxPercent : (typeof gi.taxRate === 'number' ? gi.taxRate : 0),
               });
             }
           });
@@ -1432,7 +1441,7 @@ export default function CreatePurchaseInvoicePage() {
             grnQty: grnOptions && grnOptions.length > 0 ? 1 : 0,
             supplierQty: 1,
             unitPrice: totalPOValue,
-            taxPercent: 18,
+            taxPercent: 0,
           },
         ];
       }
@@ -1601,7 +1610,7 @@ export default function CreatePurchaseInvoicePage() {
       setSelectedGrnId('');
       setSelectedGrnIds([]);
       setLineItems([
-        { id: Date.now(), itemCode: 'ITM-001', itemName: '', description: '', poQty: 0, grnQty: 0, supplierQty: 1, unitPrice: '', taxPercent: 18 },
+        { id: Date.now(), itemCode: 'ITM-001', itemName: '', description: '', poQty: 0, grnQty: 0, supplierQty: 1, unitPrice: '', taxPercent: 0 },
       ]);
     } else if (basis === 'single_grn') {
       if (selectedGrnIds.length > 0) {
@@ -1694,7 +1703,7 @@ export default function CreatePurchaseInvoicePage() {
         grnQty: 0,
         supplierQty: 1,
         unitPrice: '',
-        taxPercent: 18,
+        taxPercent: 0,
       },
     ]);
   }, []);
@@ -1720,7 +1729,7 @@ export default function CreatePurchaseInvoicePage() {
       prev.map((item) => {
         const origPrice = Number(item.unitPrice) || 0;
         const convertedPrice = origPrice > 0
-          ? Math.round(convert(origPrice, prevCurrency, newCurrency) * 100) / 100
+          ? Math.round(convert(origPrice, prevCurrency, newCurrency, { documentType: 'PI', documentId: editingInvoiceId || undefined }) * 100) / 100
           : origPrice;
         return {
           ...item,
@@ -1728,7 +1737,7 @@ export default function CreatePurchaseInvoicePage() {
         };
       })
     );
-  }, [currency, companyDefaultCurrency, convert]);
+  }, [currency, companyDefaultCurrency, convert, editingInvoiceId]);
 
   // Calculations
   const calculations = useMemo(() => {
@@ -2168,6 +2177,11 @@ export default function CreatePurchaseInvoicePage() {
       setErrorMsg('Please add at least one line item with a valid item name and accepted quantity.');
       return false;
     }
+    const flexiErr = validateDataEntryFlexiFields(flexiFields);
+    if (flexiErr) {
+      setErrorMsg(flexiErr);
+      return false;
+    }
     return true;
   };
 
@@ -2241,6 +2255,7 @@ export default function CreatePurchaseInvoicePage() {
           isDraft,
           lineItems,
           attachments,
+          flexiFields: flexiFields.length > 0 ? flexiFields : undefined,
           threeWayMatch: threeWayMatchData.matchStatus,
           matchPoQty: !threeWayMatchData.discrepancyAlerts.some((a) => a.id === 'po_empty'),
           matchGrnQty: !threeWayMatchData.discrepancyAlerts.some((a) => a.id === 'grn_shortfall'),
@@ -2259,8 +2274,9 @@ export default function CreatePurchaseInvoicePage() {
         setInvoiceNumber('');
         setNotes('');
         setAttachments([]);
+        setFlexiFields([]);
         setLineItems([
-          { id: 1, itemCode: 'ITM-001', itemName: '', description: '', poQty: 0, grnQty: 0, supplierQty: 1, unitPrice: '', taxPercent: 18 },
+          { id: 1, itemCode: 'ITM-001', itemName: '', description: '', poQty: 0, grnQty: 0, supplierQty: 1, unitPrice: '', taxPercent: 0 },
         ]);
         setInvoiceDate(new Date().toISOString().slice(0, 10));
         const d = new Date();
@@ -2293,6 +2309,16 @@ export default function CreatePurchaseInvoicePage() {
           onClose: handleResetToCreateInvoice,
         });
       } else {
+        const goToPurchaseInvoicesPage = () => {
+          setIsCreating(false);
+          setIsReadOnly(false);
+          setEditingInvoiceId(null);
+          refetchInvoices();
+          navigate('/procurement/create-purchase-invoice', { replace: true });
+        };
+
+        goToPurchaseInvoicesPage();
+
         showSuccess({
           title: 'Purchase Invoice Submitted!',
           badge: 'INVOICE SUBMITTED',
@@ -2304,9 +2330,9 @@ export default function CreatePurchaseInvoicePage() {
             { label: 'Total Amount', value: formatAmount(calculations.grandTotal, currency) },
             { label: 'Invoice Date', value: invoiceDate },
           ],
-          primaryBtnText: 'Go to Purchase Invoice Approval',
-          onPrimaryClick: () => navigate('/accounts-payable'),
-          onClose: handleResetToCreateInvoice,
+          primaryBtnText: 'View Purchase Invoices',
+          onPrimaryClick: goToPurchaseInvoicesPage,
+          onClose: goToPurchaseInvoicesPage,
         });
       }
 
@@ -2332,14 +2358,16 @@ export default function CreatePurchaseInvoicePage() {
 
   // Render List View if not creating
   if (!isCreating) {
-    const draftAndPendingCount = invoicesList.filter(
+    // Only show employee-registered Purchase Invoices here (raw vendor portal submissions stay in the Vendor Invoice selector)
+    const companyInvoices = invoicesList.filter((r: any) => Boolean(r.registeredById));
+    const draftAndPendingCount = companyInvoices.filter(
       (r) => r.status === 'DRAFT' || r.status === 'PENDING' || r.status === 'PENDING_APPROVAL'
     ).length;
-    const activeCount = invoicesList.filter((r) => r.status === 'APPROVED' || r.status === 'PAID').length;
-    const rejectedCount = invoicesList.filter((r) => r.status === 'REJECTED' || r.status === 'CANCELLED').length;
-    const totalValue = invoicesList.reduce((acc, r) => acc + (r.amount || 0), 0);
+    const activeCount = companyInvoices.filter((r) => r.status === 'APPROVED' || r.status === 'PAID').length;
+    const rejectedCount = companyInvoices.filter((r) => r.status === 'REJECTED' || r.status === 'CANCELLED').length;
+    const totalValue = companyInvoices.reduce((acc, r) => acc + (r.amount || 0), 0);
 
-    const filteredInvoices = invoicesList.filter((inv) => {
+    const filteredInvoices = companyInvoices.filter((inv) => {
       if (statusFilter === 'DRAFT_PENDING') {
         if (!['DRAFT', 'PENDING', 'PENDING_APPROVAL'].includes(inv.status)) return false;
       } else if (statusFilter === 'APPROVED') {
@@ -2802,8 +2830,8 @@ export default function CreatePurchaseInvoicePage() {
                     setDeleteTarget(null);
                     setDeleting(true);
                     try {
-                      await apiRequest(`/invoices/${targetId}`, { method: 'DELETE' }).catch(() => {});
-                      refetchInvoices();
+                      await apiRequest(`/invoices/${targetId}`, { method: 'DELETE' });
+                      await refetchInvoices();
                       setSuccessMsg(`Purchase Invoice #${invNum} deleted successfully.`);
                     } catch (err: any) {
                       setErrorMsg(err?.message || 'Failed to delete invoice.');
@@ -2850,9 +2878,9 @@ export default function CreatePurchaseInvoicePage() {
                     setDeleting(true);
                     try {
                       await Promise.all(
-                        selectedInvoiceIds.map((id) => apiRequest(`/invoices/${id}`, { method: 'DELETE' }).catch(() => {}))
+                        selectedInvoiceIds.map((id) => apiRequest(`/invoices/${id}`, { method: 'DELETE' }))
                       );
-                      refetchInvoices();
+                      await refetchInvoices();
                       setSuccessMsg(`${selectedInvoiceIds.length} purchase invoices deleted successfully.`);
                       setSelectedInvoiceIds([]);
                     } catch (err: any) {
@@ -3572,12 +3600,13 @@ export default function CreatePurchaseInvoicePage() {
                           max="100"
                           className="cpi-table-input"
                           value={item.taxPercent}
+                          placeholder="0"
                           disabled={isReadOnly}
                           onChange={(e) =>
                             handleUpdateLineItem(
                               item.id,
                               'taxPercent',
-                              Math.max(0, Math.min(100, parseFloat(e.target.value) || 0))
+                              e.target.value === '' ? ('' as any) : Math.max(0, Math.min(100, parseFloat(e.target.value) || 0))
                             )
                           }
                         />
@@ -4194,6 +4223,17 @@ export default function CreatePurchaseInvoicePage() {
                   )}
                 </div>
               )}
+
+              <div style={{ marginTop: 16 }}>
+                <DataEntryFlexiFields
+                  formKey="purchase_invoice"
+                  formLabel="Purchase Invoice (PI)"
+                  fields={flexiFields}
+                  onChange={setFlexiFields}
+                  disabled={isReadOnly}
+                  compact
+                />
+              </div>
             </div>
           </div>
 
@@ -4210,6 +4250,7 @@ export default function CreatePurchaseInvoicePage() {
             <div className="cpi-field">
               <label>CURRENCY</label>
               <CurrencySelector value={currency} onChange={handleCurrencyChange} disabled={isReadOnly} />
+              <DocumentExchangeRateHint documentType="PI" documentId={editingInvoiceId} currency={currency} />
             </div>
 
             <div className="cpi-totals-row">

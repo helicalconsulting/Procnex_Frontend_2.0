@@ -50,7 +50,7 @@ import BankPaymentVoucherModal, { type PaymentVoucherDocData } from '../../compo
 import InvoiceDocumentViewerModal, { type DocumentAttachment } from '../../components/invoices/InvoiceDocumentViewerModal';
 import { useAuth } from '../../context/AuthContext';
 import { useSuccessModal } from '../../context/SuccessModalContext';
-import { useCurrency, CurrencySelector } from '../../components/shared/CurrencyMaster';
+import { useCurrency, CurrencySelector, DocumentExchangeRateHint } from '../../components/shared/CurrencyMaster';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { Card } from '../../components/ui/card';
@@ -60,6 +60,7 @@ import { Input } from '../../components/ui/input';
 import { MetricCard, PageFrame, PageLead } from '../../components/ui/product';
 import { cn } from '../../lib/utils';
 import ActionSendingOverlay from '../../components/shared/ActionSendingOverlay';
+import { DataEntryFlexiFields, normalizeFlexiFieldList, validateDataEntryFlexiFields, type FlexiFieldEntry } from '../../components/shared/DataEntryFlexiFields';
 import './CreatePaymentVoucherPage.css';
 
 interface VendorOption {
@@ -360,6 +361,13 @@ export default function CreatePaymentVoucherPage() {
 
   // Form State
   const [voucherNumber, setVoucherNumber] = useState<string>('');
+  const currentVoucherId = useMemo(
+    () =>
+      (vouchersList || []).find(
+        (v) => v.paymentId === voucherNumber || (v as any).paymentNumber === voucherNumber
+      )?.id || null,
+    [vouchersList, voucherNumber]
+  );
 
   useEffect(() => {
     if (isCreating && !voucherNumber) {
@@ -390,6 +398,7 @@ export default function CreatePaymentVoucherPage() {
   const [tdsPercent, setTdsPercent] = useState<number>(0);
   const [purpose, setPurpose] = useState<string>('');
   const [remarks, setRemarks] = useState<string>('');
+  const [flexiFields, setFlexiFields] = useState<FlexiFieldEntry[]>([]);
 
   // 3-Way Match States (PO vs GRN vs Supplier Invoice)
   const [matchStatus, setMatchStatus] = useState<'MATCHED' | 'DISCREPANCY'>('MATCHED');
@@ -951,14 +960,16 @@ export default function CreatePaymentVoucherPage() {
     let totalGrossFromInvoices = 0;
     let hasSelectedInvoices = false;
 
+    const voucherCtx = { documentType: 'VOUCHER', documentId: currentVoucherId ? String(currentVoucherId) : undefined };
+
     if (vendorInvoices.length > 0) {
       const updatedInvoices = vendorInvoices.map((inv) => {
-        const nextAmt = Number(convert(inv.amount, prevCurrency, newCurrency).toFixed(2));
-        const nextPaid = Number(convert(inv.paidAmount, prevCurrency, newCurrency).toFixed(2));
+        const nextAmt = Number(convert(inv.amount, prevCurrency, newCurrency, voucherCtx).toFixed(2));
+        const nextPaid = Number(convert(inv.paidAmount, prevCurrency, newCurrency, voucherCtx).toFixed(2));
         const nextBal = Math.max(0, nextAmt - nextPaid);
-        const nextPayAmt = Number(convert(inv.paymentAmount, prevCurrency, newCurrency).toFixed(2));
+        const nextPayAmt = Number(convert(inv.paymentAmount, prevCurrency, newCurrency, voucherCtx).toFixed(2));
         const nextGrnRecAmt = inv.grnReceivedAmount
-          ? Number(convert(inv.grnReceivedAmount, prevCurrency, newCurrency).toFixed(2))
+          ? Number(convert(inv.grnReceivedAmount, prevCurrency, newCurrency, voucherCtx).toFixed(2))
           : undefined;
 
         if (inv.selected) {
@@ -967,10 +978,10 @@ export default function CreatePaymentVoucherPage() {
         }
 
         const updatedItems = inv.items?.map((it) => {
-          const itUnitPrice = Number(convert(it.unitPrice, prevCurrency, newCurrency).toFixed(2));
-          const itOrdVal = Number(convert(it.orderedValue, prevCurrency, newCurrency).toFixed(2));
-          const itRecVal = Number(convert(it.receivedValue, prevCurrency, newCurrency).toFixed(2));
-          const itShortVal = Number(convert(it.shortfallValue, prevCurrency, newCurrency).toFixed(2));
+          const itUnitPrice = Number(convert(it.unitPrice, prevCurrency, newCurrency, voucherCtx).toFixed(2));
+          const itOrdVal = Number(convert(it.orderedValue, prevCurrency, newCurrency, voucherCtx).toFixed(2));
+          const itRecVal = Number(convert(it.receivedValue, prevCurrency, newCurrency, voucherCtx).toFixed(2));
+          const itShortVal = Number(convert(it.shortfallValue, prevCurrency, newCurrency, voucherCtx).toFixed(2));
           return {
             ...it,
             unitPrice: itUnitPrice,
@@ -997,7 +1008,7 @@ export default function CreatePaymentVoucherPage() {
     if (hasSelectedInvoices) {
       setGrossAmount(Number(totalGrossFromInvoices.toFixed(2)));
     } else if (typeof grossAmount === 'number' && grossAmount > 0) {
-      const convertedGross = convert(grossAmount, prevCurrency, newCurrency);
+      const convertedGross = convert(grossAmount, prevCurrency, newCurrency, voucherCtx);
       setGrossAmount(Number(convertedGross.toFixed(2)));
     }
   };
@@ -1205,6 +1216,7 @@ export default function CreatePaymentVoucherPage() {
     setRemarks('');
     setPurpose('');
     setAttachments([]);
+    setFlexiFields([]);
     setVendorInvoices([]);
     setInvoiceEntryMode('AUTO_FILL');
     setTdsPercent(0);
@@ -1300,6 +1312,7 @@ export default function CreatePaymentVoucherPage() {
     if (v.tdsAmount && v.amount) {
       setTdsPercent(Math.round((v.tdsAmount / (v.grossAmount || v.amount)) * 100));
     }
+    setFlexiFields(normalizeFlexiFieldList((v as any).flexiFields));
 
     setIsCreating(true);
   };
@@ -1393,6 +1406,11 @@ export default function CreatePaymentVoucherPage() {
       setErrorMsg('Please enter a valid Payment Amount greater than 0.');
       return false;
     }
+    const flexiErr = validateDataEntryFlexiFields(flexiFields);
+    if (flexiErr) {
+      setErrorMsg(flexiErr);
+      return false;
+    }
     return true;
   };
 
@@ -1471,6 +1489,7 @@ export default function CreatePaymentVoucherPage() {
             ifscCode,
             beneficiaryName,
             attachments: attachments.length > 0 ? attachments : undefined,
+            flexiFields: flexiFields.length > 0 ? flexiFields : undefined,
           }),
         });
         if (res?.paymentNumber) {
@@ -1515,6 +1534,7 @@ export default function CreatePaymentVoucherPage() {
         purpose,
         items: itemsList.length > 0 ? itemsList : undefined,
         attachments: attachments.length > 0 ? attachments : undefined,
+        flexiFields: flexiFields.length > 0 ? flexiFields : undefined,
       });
 
       refetchVouchers();
@@ -2900,6 +2920,16 @@ export default function CreatePaymentVoucherPage() {
                   </div>
                 )}
               </div>
+
+              <div style={{ marginTop: 12 }}>
+                <DataEntryFlexiFields
+                  formKey="payment_voucher"
+                  formLabel="Payment Voucher"
+                  fields={flexiFields}
+                  onChange={setFlexiFields}
+                  compact
+                />
+              </div>
             </div>
           </div>
 
@@ -2913,6 +2943,11 @@ export default function CreatePaymentVoucherPage() {
               <div className="cpv-field">
                 <label>Currency</label>
                 <CurrencySelector value={currency} onChange={handleCurrencyChange} />
+                <DocumentExchangeRateHint
+                  documentType="VOUCHER"
+                  documentId={currentVoucherId ? String(currentVoucherId) : null}
+                  currency={currency}
+                />
               </div>
 
               <div className="cpv-field">

@@ -41,6 +41,7 @@ import '../../styles/vendor-portal.css';
 import './vendor-invoice-workspace.css';
 import { PrintDispatchNoteModal } from '../../components/dispatch-notes/PrintDispatchNoteModal';
 import { getVendorPath } from '../../utils/tenantResolver';
+import { DataEntryFlexiFields, validateDataEntryFlexiFields, type FlexiFieldEntry } from '../../components/shared/DataEntryFlexiFields';
 
 interface LineItemState {
   id: string;
@@ -237,6 +238,7 @@ export default function VendorCreateDispatchNotePage() {
   const [totalPackages, setTotalPackages] = useState<number | ''>(1);
   const [totalWeight, setTotalWeight] = useState<string>('');
   const [notes, setNotes] = useState<string>('');
+  const [flexiFields, setFlexiFields] = useState<FlexiFieldEntry[]>([]);
 
   // Line items state
   const [lineItems, setLineItems] = useState<LineItemState[]>([]);
@@ -675,6 +677,12 @@ export default function VendorCreateDispatchNotePage() {
       return false;
     }
 
+    const flexiErr = validateDataEntryFlexiFields(flexiFields);
+    if (flexiErr) {
+      setErrorMsg(flexiErr);
+      return false;
+    }
+
     return true;
   };
 
@@ -730,6 +738,7 @@ export default function VendorCreateDispatchNotePage() {
         totalWeight: totalWeight || undefined,
         notes,
         items: itemsPayload,
+        flexiFields: flexiFields.length > 0 ? flexiFields : undefined,
         isDraft,
       });
 
@@ -1478,6 +1487,14 @@ export default function VendorCreateDispatchNotePage() {
                 className="text-sm bg-background"
               />
             </div>
+
+            <DataEntryFlexiFields
+              formKey="dispatch_note"
+              formLabel="Dispatch Note"
+              fields={flexiFields}
+              onChange={setFlexiFields}
+              compact
+            />
           </Card>
 
           {/* Action Card */}

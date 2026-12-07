@@ -7,7 +7,16 @@ import { rfqService, type CreateRfqPayload, type EvalCategoryDTO } from '../../s
 import { itemMasterService, type ItemMaster } from '../../services/itemMasterService';
 import { erpService, type ERPStockItem } from '../../services/erpService';
 import { vendorService } from '../../services/vendorService';
-import { companySettingsService, type Unit, type FormFieldConfig, type ItemClass } from '../../services/companySettingsService';
+import { companySettingsService, type Unit, type FormFieldConfig, type FlexiFieldValidationRules, type ItemClass } from '../../services/companySettingsService';
+import {
+  DEFAULT_FLEXI_ALLOWED_FILE_TYPES,
+  formatFlexiValidationSummary,
+  isCheckboxOptionDisabled,
+  resolveFlexiDateBounds,
+  sanitizeFlexiFieldInput,
+  toggleMultiCheckboxOption,
+  validateFlexiFieldValue,
+} from '../../utils/flexiFieldValidation';
 import {
   ArrowLeft,
   FileText,
@@ -345,6 +354,20 @@ export default function CreateRFQPage() {
           weightage: (cf as any).weightage ?? 0,
         })));
       }
+      if (Array.isArray((rfq as any).flexiFields) && (rfq as any).flexiFields.length > 0) {
+        setInfoExtraFields(
+          (rfq as any).flexiFields.map((f: any, idx: number) => ({
+            id: `ief_loaded_${idx}_${Date.now()}`,
+            fieldKey: String(f.fieldKey || ''),
+            label: String(f.label || ''),
+            fieldType: String(f.fieldType || 'alphanumeric'),
+            value: String(f.value || ''),
+            file: null,
+            options: Array.isArray(f.options) ? f.options : undefined,
+            validationRules: f.validationRules || undefined,
+          }))
+        );
+      }
 
       // Load Simple RFQ weightages from evaluationParameters so edits persist on refresh
       if (rfq.rfqType !== 'TENDER' && rfq.rfqType !== 'CUSTOM') {
@@ -508,7 +531,9 @@ export default function CreateRFQPage() {
     label: string;
     fieldType: string;
     value: string;
+    file?: File | null;
     options?: string[];
+    validationRules?: FlexiFieldValidationRules | null;
   }
   const [infoExtraFields, setInfoExtraFields] = useState<InfoExtraField[]>([]);
   const [showInfoFieldMenu, setShowInfoFieldMenu] = useState(false);
@@ -516,7 +541,16 @@ export default function CreateRFQPage() {
   const addInfoExtraField = useCallback((field: FormFieldConfig) => {
     setInfoExtraFields((prev) => [
       ...prev,
-      { id: `ief_${Date.now()}`, fieldKey: field.fieldKey, label: field.label, fieldType: field.fieldType, value: '', options: field.options },
+      {
+        id: `ief_${Date.now()}`,
+        fieldKey: field.fieldKey,
+        label: field.label,
+        fieldType: field.fieldType,
+        value: '',
+        file: null,
+        options: field.options,
+        validationRules: field.validationRules,
+      },
     ]);
     setShowInfoFieldMenu(false);
   }, []);
@@ -525,9 +559,29 @@ export default function CreateRFQPage() {
     setInfoExtraFields((prev) => prev.filter((f) => f.id !== id));
   }, []);
 
-  const updateInfoExtraFieldValue = useCallback((id: string, value: string) => {
-    setInfoExtraFields((prev) => prev.map((f) => (f.id === id ? { ...f, value } : f)));
+  const updateInfoExtraFieldValue = useCallback((id: string, value: string, file?: File | null) => {
+    setInfoExtraFields((prev) =>
+      prev.map((f) => (f.id === id ? { ...f, value, ...(file !== undefined ? { file } : {}) } : f))
+    );
   }, []);
+
+  const validateInfoExtraFields = useCallback((): string | null => {
+    for (const ef of infoExtraFields) {
+      const targetVal = ef.fieldType === 'file' || ef.fieldType === 'attachment' ? (ef.file ?? (ef.value || null)) : ef.value;
+      const err = validateFlexiFieldValue(
+        {
+          label: ef.label,
+          fieldType: ef.fieldType,
+          options: ef.options,
+          validationRules: ef.validationRules,
+        },
+        targetVal,
+        { enforceRequired: true }
+      );
+      if (err) return err;
+    }
+    return null;
+  }, [infoExtraFields]);
 
   // Close the Add Field menu when clicking outside
   useEffect(() => {
@@ -1226,6 +1280,16 @@ export default function CreateRFQPage() {
       bidBondMinValue: bidBondEnabled && bidBondMinValue ? parseFloat(bidBondMinValue) : null,
       bidBondMinCurrency: bidBondEnabled && bidBondMinCurrency ? bidBondMinCurrency : null,
       bidBondMinValidity: bidBondEnabled && bidBondMinValidity ? parseInt(bidBondMinValidity, 10) : null,
+      flexiFields: infoExtraFields.length > 0
+        ? infoExtraFields.map((ef) => ({
+            fieldKey: ef.fieldKey,
+            label: ef.label,
+            fieldType: ef.fieldType,
+            value: ef.value || '',
+            ...(ef.options && ef.options.length > 0 ? { options: ef.options } : {}),
+            ...(ef.validationRules ? { validationRules: ef.validationRules } : {}),
+          }))
+        : undefined,
     };
   }, [title, description, priority, supplierClass, selectedItemClass, department, selectedDepartment, closingDate, companyDefaultCurrency, items, selectedVendors, evalCategories, rfqMode, customFields, infoExtraFields, simpleWeightages, bidSecurityMinValue, bidSecurityMinCurrency, bidSecurityMinValidity, bidBondMinValue, bidBondMinCurrency, bidBondMinValidity, rfqApprovalStartPoint, quotationApprovalMode, quotationXUserRole]);
 
@@ -1275,6 +1339,11 @@ export default function CreateRFQPage() {
   ) => {
     setSimpleWeightageError(null);
     if (rfqMode === 'RFQ' && !validateSimpleWeightage()) return;
+    const extraErr = validateInfoExtraFields();
+    if (extraErr) {
+      setSubmitError(extraErr);
+      return;
+    }
     const payload = buildPayload(startLevelNumber, startPoint, mode);
     if (!payload) {
       setSubmitError('Enter a title, unit, and at least one line item with quantity.');
@@ -1332,6 +1401,11 @@ export default function CreateRFQPage() {
   ) => {
     setSimpleWeightageError(null);
     if (rfqMode === 'RFQ' && !validateSimpleWeightage()) return;
+    const extraErr = validateInfoExtraFields();
+    if (extraErr) {
+      setSubmitError(extraErr);
+      return;
+    }
     const payload = buildPayload(startLevelNumber, startPoint, mode);
     if (!payload) {
       setSubmitError('Enter a title, unit, and at least one line item with quantity.');
@@ -1604,7 +1678,19 @@ export default function CreateRFQPage() {
             </div>
 
             {/* ── Extra Fields from Settings ── */}
-            {infoExtraFields.map((ef) => (
+            {infoExtraFields.map((ef) => {
+              const rules = ef.validationRules || {};
+              const fieldTarget = ef.fieldType === 'file' || ef.fieldType === 'attachment' ? (ef.file ?? (ef.value || null)) : ef.value;
+              const fieldError = (ef.value || ef.file)
+                ? validateFlexiFieldValue(
+                    { label: ef.label, fieldType: ef.fieldType, options: ef.options, validationRules: rules },
+                    fieldTarget,
+                    { enforceRequired: false }
+                  )
+                : null;
+              const hints = formatFlexiValidationSummary(ef.fieldType, rules, ef.options);
+              const dateBounds = ef.fieldType === 'date' ? resolveFlexiDateBounds(rules) : {};
+              return (
               <div key={ef.id} className="create-rfq__field">
                 <label className="create-rfq__label" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
                   {ef.label === '' ? (
@@ -1631,7 +1717,10 @@ export default function CreateRFQPage() {
                       }
                     />
                   ) : (
-                    <span>{ef.label}</span>
+                    <span>
+                      {ef.label}
+                      {rules.required === true && <span className="create-rfq__label-required"> *</span>}
+                    </span>
                   )}
                   <button
                     onClick={() => removeInfoExtraField(ef.id)}
@@ -1653,25 +1742,42 @@ export default function CreateRFQPage() {
                   <input
                     className="create-rfq__input"
                     type="file"
-                    onChange={(e) => updateInfoExtraFieldValue(ef.id, e.target.files?.[0]?.name || '')}
+                    accept={(rules.allowedFileTypes && rules.allowedFileTypes.length > 0 ? rules.allowedFileTypes : DEFAULT_FLEXI_ALLOWED_FILE_TYPES).join(',')}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0] || null;
+                      updateInfoExtraFieldValue(ef.id, f?.name || '', f);
+                    }}
                   />
                 ) : ef.fieldType === 'number' || ef.fieldType === 'numerical' ? (
                   <input
                     className="create-rfq__input"
                     type="text"
-                    inputMode="numeric"
-                    pattern="[0-9]*"
+                    inputMode={rules.allowDecimal ? 'decimal' : 'numeric'}
+                    minLength={rules.minLength}
+                    maxLength={rules.maxLength}
                     value={ef.value}
-                    placeholder={`Enter ${ef.label.toLowerCase() || 'numbers only'}`}
-                    onChange={(e) => updateInfoExtraFieldValue(ef.id, e.target.value.replace(/[^0-9]/g, ''))}
+                    placeholder={`Enter ${ef.label.toLowerCase() || (rules.allowDecimal ? 'number' : 'numbers only')}`}
+                    onChange={(e) => updateInfoExtraFieldValue(ef.id, sanitizeFlexiFieldInput('number', e.target.value, rules))}
                   />
                 ) : ef.fieldType === 'alphabetical' || ef.fieldType === 'alphabetic' ? (
                   <input
                     className="create-rfq__input"
                     type="text"
+                    minLength={rules.minLength}
+                    maxLength={rules.maxLength}
                     value={ef.value}
                     placeholder={`Enter ${ef.label.toLowerCase() || 'letters only'}`}
-                    onChange={(e) => updateInfoExtraFieldValue(ef.id, e.target.value.replace(/[^a-zA-Z\s]/g, ''))}
+                    onChange={(e) => updateInfoExtraFieldValue(ef.id, sanitizeFlexiFieldInput('alphabetical', e.target.value, rules))}
+                  />
+                ) : ef.fieldType === 'alphanumeric' ? (
+                  <input
+                    className="create-rfq__input"
+                    type="text"
+                    minLength={rules.minLength}
+                    maxLength={rules.maxLength}
+                    value={ef.value}
+                    placeholder={`Enter ${ef.label.toLowerCase() || 'letters & numbers'}`}
+                    onChange={(e) => updateInfoExtraFieldValue(ef.id, sanitizeFlexiFieldInput('alphanumeric', e.target.value, rules))}
                   />
                 ) : ef.fieldType === 'dropdown' ? (
                   <select
@@ -1685,22 +1791,48 @@ export default function CreateRFQPage() {
                     ))}
                   </select>
                 ) : ef.fieldType === 'checkbox' ? (
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, height: 38 }}>
-                    <input
-                      type="checkbox"
-                      id={`ief_chk_${ef.id}`}
-                      checked={ef.value === 'Yes'}
-                      onChange={(e) => updateInfoExtraFieldValue(ef.id, e.target.checked ? 'Yes' : 'No')}
-                      style={{ width: 18, height: 18, cursor: 'pointer' }}
-                    />
-                    <label htmlFor={`ief_chk_${ef.id}`} style={{ cursor: 'pointer', fontSize: 14, color: 'var(--text-primary)' }}>
-                      {ef.label || 'Checked'}
-                    </label>
-                  </div>
+                  ef.options && ef.options.length > 1 ? (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, paddingTop: 6 }}>
+                      {(() => {
+                        const selectedList = ef.value ? ef.value.split(',').map((s) => s.trim()).filter(Boolean) : [];
+                        return ef.options.map((opt, optIdx) => {
+                          const isChecked = selectedList.includes(opt);
+                          const optDisabled = isCheckboxOptionDisabled(selectedList.length, isChecked, rules);
+                          return (
+                            <label key={optIdx} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: optDisabled ? 'not-allowed' : 'pointer', opacity: optDisabled ? 0.5 : 1, fontSize: 14, color: 'var(--text-primary)' }}>
+                              <input
+                                type="checkbox"
+                                checked={isChecked}
+                                disabled={optDisabled}
+                                onChange={(e) => updateInfoExtraFieldValue(ef.id, toggleMultiCheckboxOption(ef.value, opt, e.target.checked, rules))}
+                                style={{ width: 16, height: 16, cursor: optDisabled ? 'not-allowed' : 'pointer' }}
+                              />
+                              <span>{opt}</span>
+                            </label>
+                          );
+                        });
+                      })()}
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, height: 38 }}>
+                      <input
+                        type="checkbox"
+                        id={`ief_chk_${ef.id}`}
+                        checked={ef.value === 'Yes'}
+                        onChange={(e) => updateInfoExtraFieldValue(ef.id, e.target.checked ? 'Yes' : 'No')}
+                        style={{ width: 18, height: 18, cursor: 'pointer' }}
+                      />
+                      <label htmlFor={`ief_chk_${ef.id}`} style={{ cursor: 'pointer', fontSize: 14, color: 'var(--text-primary)' }}>
+                        {ef.options?.[0] || ef.label || 'Checked'}
+                      </label>
+                    </div>
+                  )
                 ) : ef.fieldType === 'date' ? (
                   <input
                     className="create-rfq__input"
                     type="date"
+                    min={dateBounds.minDate}
+                    max={dateBounds.maxDate}
                     value={ef.value}
                     onChange={(e) => updateInfoExtraFieldValue(ef.id, e.target.value)}
                   />
@@ -1708,13 +1840,21 @@ export default function CreateRFQPage() {
                   <input
                     className="create-rfq__input"
                     type="text"
+                    minLength={rules.minLength}
+                    maxLength={rules.maxLength}
                     value={ef.value}
                     placeholder={`Enter ${ef.label.toLowerCase() || 'value'}`}
-                    onChange={(e) => updateInfoExtraFieldValue(ef.id, e.target.value)}
+                    onChange={(e) => updateInfoExtraFieldValue(ef.id, sanitizeFlexiFieldInput(ef.fieldType, e.target.value, rules))}
                   />
                 )}
+                {fieldError ? (
+                  <span className="create-rfq__hint" style={{ color: '#dc2626' }}>{fieldError}</span>
+                ) : hints.length > 0 ? (
+                  <span className="create-rfq__hint">{hints.join(' • ')}</span>
+                ) : null}
               </div>
-            ))}
+              );
+            })}
 
             {/* ── Add Field Button (inside grid, full-width row) ── */}
             <div className="create-rfq__field create-rfq__field--full" style={{ paddingTop: 4 }}>
@@ -1791,7 +1931,7 @@ export default function CreateRFQPage() {
                           Form Settings Fields
                         </div>
                         {preconfiguredRfqFields
-                          .filter((f) => !infoExtraFields.some((ef) => ef.fieldKey === f.fieldKey))
+                          .filter((f) => f.isVisible !== false && !infoExtraFields.some((ef) => ef.fieldKey === f.fieldKey))
                           .map((f) => (
                             <button
                               key={f.fieldKey}
@@ -1825,7 +1965,7 @@ export default function CreateRFQPage() {
                               }}>{f.fieldType}</span>
                             </button>
                           ))}
-                        {preconfiguredRfqFields.filter((f) => !infoExtraFields.some((ef) => ef.fieldKey === f.fieldKey)).length === 0 && (
+                        {preconfiguredRfqFields.filter((f) => f.isVisible !== false && !infoExtraFields.some((ef) => ef.fieldKey === f.fieldKey)).length === 0 && (
                           <div style={{ padding: '14px', fontSize: 13, color: 'var(--text-secondary)', textAlign: 'center' }}>
                             All configured settings fields have been added.
                           </div>

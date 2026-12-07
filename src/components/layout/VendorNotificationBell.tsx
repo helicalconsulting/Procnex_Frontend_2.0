@@ -1,12 +1,21 @@
-import { useState, useRef, useEffect, useCallback } from 'react';
+import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Bell, FileText, Check } from 'lucide-react';
+import { Bell, Check } from 'lucide-react';
 import { vendorPortalService, type VendorNotification } from '../../services/vendorPortalService';
 import { sseClient } from '../../services/sseClient';
 import { USE_MOCK } from '../../config/mock';
 import { getVendorNotificationTargetUrl } from '../../lib/notificationRouter';
+import {
+  getNotificationBucketInfo,
+  formatTimeAgo,
+  type NotificationBucketInfo,
+} from '../../lib/notificationBuckets';
 import FloatingMenu from '../shared/FloatingMenu';
 import './VendorNotificationBell.css';
+
+interface EnrichedVendorNotification extends VendorNotification {
+  bucket: NotificationBucketInfo;
+}
 
 export default function VendorNotificationBell() {
   const navigate = useNavigate();
@@ -44,12 +53,10 @@ export default function VendorNotificationBell() {
   }, []);
 
   useEffect(() => {
-    // Initial load
     const timeout = window.setTimeout(() => {
       void load(false);
     }, 0);
 
-    // Window focus refresh (SSE delivers real-time instant updates)
     const onFocus = () => void load(true);
     window.addEventListener('focus', onFocus);
 
@@ -64,12 +71,10 @@ export default function VendorNotificationBell() {
       }, 500);
     };
 
-    // SSE real-time listeners — instant notification delivery
     const unsubscribe = sseClient.on('vendor_notification', triggerBounce);
     const unsubscribeGeneric = sseClient.on('notification', triggerBounce);
     const unsubAny = typeof sseClient.onAny === 'function' ? sseClient.onAny(triggerBounce) : undefined;
 
-    // Window event listeners
     window.addEventListener('heliflow:notification-updated', triggerBounce);
     window.addEventListener('heliflow:approval-updated', triggerBounce);
     window.addEventListener('storage', triggerBounce);
@@ -97,8 +102,7 @@ export default function VendorNotificationBell() {
     void load(true);
   };
 
-  const openRfq = (n: VendorNotification) => {
-    // 1. Immediately close dropdown, update local count, and navigate with 0ms delay
+  const openRfq = (n: EnrichedVendorNotification) => {
     setOpen(false);
     if (!n.isRead) {
       setNotifications((prev) => prev.map((x) => (x.id === n.id ? { ...x, isRead: true } : x)));
@@ -121,6 +125,17 @@ export default function VendorNotificationBell() {
     }
     window.dispatchEvent(new CustomEvent('heliflow:notification-updated'));
   };
+
+  // Enrich notifications with bucket categorization
+  const enrichedList: EnrichedVendorNotification[] = useMemo(() => {
+    return notifications.map((n) => {
+      const refId = n.metadata?.rfqNumber || n.metadata?.rfqId || (n.metadata as any)?.referenceId || '';
+      return {
+        ...n,
+        bucket: getNotificationBucketInfo(n.title, n.message || '', String(refId)),
+      };
+    });
+  }, [notifications]);
 
   return (
     <div className="vnotif relative inline-flex items-center" ref={ref}>
@@ -151,7 +166,7 @@ export default function VendorNotificationBell() {
         anchorRef={triggerRef}
         className="vnotif__panel"
         options={{ placement: 'bottom-end', offset: 8, viewportPadding: 8 }}
-        width={360}
+        width={380}
         animation="slide"
       >
         <div className="vnotif__header">
@@ -162,28 +177,39 @@ export default function VendorNotificationBell() {
             </button>
           )}
         </div>
+
+        {/* Notification List (Clean Screenshot 2 Format) */}
         <div className="vnotif__list">
           {loading && notifications.length === 0 && <p className="vnotif__empty">Loading…</p>}
-          {!loading && notifications.length === 0 && (
+          {!loading && enrichedList.length === 0 && (
             <p className="vnotif__empty">No notifications yet.</p>
           )}
-          {notifications.map((n) => (
+          {enrichedList.slice(0, 25).map((n) => (
             <button
               key={n.id}
               type="button"
               className={`vnotif__item ${n.isRead ? '' : 'vnotif__item--unread'}`}
               onClick={() => openRfq(n)}
             >
-              <span className="vnotif__item-icon">
-                <FileText size={16} />
-              </span>
-              <span className="vnotif__item-body">
-                <span className="vnotif__item-title">{n.title}</span>
-                {n.message && <span className="vnotif__item-msg">{n.message}</span>}
-              </span>
+              <div className="vnotif__item-header">
+                <span className="vnotif__item-headline">{n.bucket.headline}</span>
+                <span className="vnotif__item-time">{formatTimeAgo(n.createdAt)}</span>
+              </div>
+              <p className="vnotif__item-subtitle">{n.bucket.subtitle}</p>
             </button>
           ))}
         </div>
+
+        <button
+          type="button"
+          className="vnotif__footer-link"
+          onClick={() => {
+            setOpen(false);
+            navigate('/vendor/notifications');
+          }}
+        >
+          View all notifications
+        </button>
       </FloatingMenu>
     </div>
   );

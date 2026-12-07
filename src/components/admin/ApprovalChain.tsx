@@ -1,5 +1,5 @@
 import { motion, useReducedMotion } from 'motion/react';
-import { ArrowLeft, ArrowRight, Clock, Edit3, Trash2, Banknote } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Building2, Clock, Edit3, Trash2, Banknote } from 'lucide-react';
 import { Button } from '../ui/button';
 import { formatCurrency } from '../shared/CurrencyMaster';
 import { motionEase } from '../../lib/motion';
@@ -22,6 +22,7 @@ export default function ApprovalChain({ label, chain, canManage, busy, pendingId
             <div><span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Level {level.levelNumber}</span><h3 className="text-sm font-semibold">{level.requiredRole}</h3></div>
           </div>
           <dl className="approval-level-card__details text-xs">
+            <div><dt><Building2 size={14} />Branch</dt><dd>{level.branchName ? `${level.branchName}${level.branchCode ? ` (${level.branchCode})` : ''}` : 'All branches'}</dd></div>
             <div><dt><Clock size={14} />Time limit</dt><dd>{formatApprovalTime(level.timeLimitHours)}</dd></div>
             <div><dt><Banknote size={14} />Value range</dt><dd>{level.minValue === null && level.maxValue === null ? 'All amounts' : <>
               {formatCurrency(level.minValue ?? 0, level.currency || currency)}{level.maxValue === null ? ' and above' : ` – ${formatCurrency(level.maxValue, level.currency || currency)}`}

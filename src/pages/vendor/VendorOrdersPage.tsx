@@ -10,7 +10,7 @@ import { Card } from '@/components/ui/card';
 import { Input, Select } from '@/components/ui/input';
 import { EmptyState, MetricCard, PageFrame, PageLead } from '@/components/ui/product';
 import { VendorOrderDetails } from '@/components/vendor/VendorOrderDetails';
-import { orderState, selectOrders, type OrderFilter, type OrderSort } from '@/components/vendor/orderPresentation';
+import { orderState, selectOrders, type OrderFilter, type OrderFulfillmentFilter, type OrderSort } from '@/components/vendor/orderPresentation';
 import { quoteDate } from '@/components/vendor/quotationFormatting';
 import { useServiceData } from '@/hooks/useServiceData';
 import { cn } from '@/lib/utils';
@@ -26,6 +26,14 @@ export default function VendorOrdersPage() {
   const search = params.get('q') || '';
   const filterParam = params.get('filter');
   const filter: OrderFilter = filterParam === 'ACTIVE' || filterParam === 'RECEIVED' || filterParam === 'CANCELLED' ? filterParam : null;
+  const fulfillmentParam = params.get('fulfillment');
+  const fulfillmentFilter: OrderFulfillmentFilter =
+    fulfillmentParam === 'INVOICE_PENDING' ||
+    fulfillmentParam === 'DISPATCH_PENDING' ||
+    fulfillmentParam === 'BOTH_PENDING' ||
+    fulfillmentParam === 'COMPLETED'
+      ? fulfillmentParam
+      : 'ALL';
   const sortParam = params.get('sort');
   const sort: OrderSort = sortParam === 'delivery' || sortParam === 'value' ? sortParam : 'newest';
   const currency = params.get('currency') || companyDefaultCurrency;
@@ -39,14 +47,24 @@ export default function VendorOrdersPage() {
     received: orders.filter(order => orderState(order.status).received).length,
     cancelled: orders.filter(order => orderState(order.status).cancelled).length,
   }), [orders]);
-  const filtered = useMemo(() => selectOrders(orders, search, filter, sort, order => convert(order.totalAmount, order.currency || companyDefaultCurrency, currency)), [orders, search, filter, sort, convert, companyDefaultCurrency, currency]);
+  const filtered = useMemo(
+    () => selectOrders(
+      orders,
+      search,
+      filter,
+      sort,
+      order => convert(order.totalAmount, order.currency || companyDefaultCurrency, currency, { documentType: 'PO', documentId: order.id }),
+      fulfillmentFilter
+    ),
+    [orders, search, filter, sort, convert, companyDefaultCurrency, currency, fulfillmentFilter]
+  );
   const pageSize = 10;
   const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const parsedPage = Number(params.get('page') || 1);
   const page = Number.isFinite(parsedPage) ? Math.min(pages, Math.max(1, Math.floor(parsedPage))) : 1;
   const visibleOrders = filtered.slice((page - 1) * pageSize, page * pageSize);
   const selectedIndex = filtered.findIndex(order => String(order.id) === selectedId);
-  const amount = (order: VendorOrderMock) => formatAmount(convert(order.totalAmount, order.currency || companyDefaultCurrency, currency), currency);
+  const amount = (order: VendorOrderMock) => formatAmount(convert(order.totalAmount, order.currency || companyDefaultCurrency, currency, { documentType: 'PO', documentId: order.id }), currency);
 
   const updateParams = (values: Record<string, string | null>, replace = true) => setParams(current => {
     const next = new URLSearchParams(current);
@@ -100,15 +118,28 @@ export default function VendorOrdersPage() {
           <Input className="h-11 pl-10 pr-10" aria-label="Search orders" placeholder="Search by PO number, RFQ number, buyer, or item…" value={search} onChange={event => updateParams({ q: event.target.value, page: null })} />
           {search && <Button variant="ghost" size="icon-sm" className="absolute right-1 top-1/2 -translate-y-1/2" aria-label="Clear order search" onClick={() => updateParams({ q: null, page: null })}><X className="size-4" /></Button>}
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <label htmlFor="order-fulfillment-filter" className="text-xs text-muted-foreground">Fulfillment</label>
+          <Select
+            id="order-fulfillment-filter"
+            className="h-9 w-48"
+            value={fulfillmentFilter}
+            onChange={event => updateParams({ fulfillment: event.target.value === 'ALL' ? null : event.target.value, page: null })}
+          >
+            <option value="ALL">All orders</option>
+            <option value="INVOICE_PENDING">Invoices still left</option>
+            <option value="DISPATCH_PENDING">Dispatches still left</option>
+            <option value="BOTH_PENDING">Invoice &amp; dispatch left</option>
+            <option value="COMPLETED">Fully fulfilled</option>
+          </Select>
           <label htmlFor="order-sort" className="text-xs text-muted-foreground">Sort by</label>
           <Select id="order-sort" className="h-9 w-44" value={sort} onChange={event => updateParams({ sort: event.target.value, page: null })}><option value="newest">Newest first</option><option value="delivery">Delivery date</option><option value="value">Highest value</option></Select>
           <CurrencySelector value={currency} onChange={value => updateParams({ currency: value })} size="sm" />
         </div>
       </div>
-      <div className="mb-3 flex items-center gap-3 text-xs text-muted-foreground"><span role="status">{loading ? 'Loading orders…' : `${filtered.length} of ${orders.length} orders`}</span>{(search || filter) && <Button variant="ghost" size="sm" onClick={() => updateParams({ q: null, filter: null, page: null })}>Clear filters</Button>}</div>
+      <div className="mb-3 flex items-center gap-3 text-xs text-muted-foreground"><span role="status">{loading ? 'Loading orders…' : `${filtered.length} of ${orders.length} orders`}</span>{(search || filter || fulfillmentFilter !== 'ALL') && <Button variant="ghost" size="sm" onClick={() => updateParams({ q: null, filter: null, fulfillment: null, page: null })}>Clear filters</Button>}</div>
       {loading ? <TableSkeleton rows={5} columnWidths={['23%', '14%', '16%', '15%', '14%', '18%']} />
-        : filtered.length === 0 ? <EmptyState icon={Package} title="No orders found" description={search || filter ? 'No orders match the current search and status filter.' : 'Issued purchase orders will appear here once created.'} action={search || filter ? <Button variant="outline" size="sm" onClick={() => updateParams({ q: null, filter: null, page: null })}>Show all orders</Button> : undefined} />
+        : filtered.length === 0 ? <EmptyState icon={Package} title="No orders found" description={search || filter || fulfillmentFilter !== 'ALL' ? 'No orders match the current search and status filter.' : 'Issued purchase orders will appear here once created.'} action={search || filter || fulfillmentFilter !== 'ALL' ? <Button variant="outline" size="sm" onClick={() => updateParams({ q: null, filter: null, fulfillment: null, page: null })}>Show all orders</Button> : undefined} />
           : <Card className="overflow-hidden">
             <div className="order-register-scroll" role="region" aria-label="Purchase orders" tabIndex={0}>
               <LandingTable key="vendor-orders" preferenceKey="vendor-orders" columns={VENDOR_ORDERS_COLUMNS} className="order-register w-full text-left text-sm">

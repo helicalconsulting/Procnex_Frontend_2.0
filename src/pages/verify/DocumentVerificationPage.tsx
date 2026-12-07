@@ -15,6 +15,7 @@ import {
   Clock,
 } from 'lucide-react';
 import { API_BASE } from '../../api/client';
+import { useCurrency } from '../../components/shared/CurrencyMaster';
 import './DocumentVerificationPage.css';
 
 interface VerificationData {
@@ -49,12 +50,13 @@ interface VerificationData {
 export default function DocumentVerificationPage() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
+  const { companyDefaultCurrency, formatAmount } = useCurrency();
 
   const token = searchParams.get('t') || searchParams.get('token') || '';
   const paramDoc = searchParams.get('doc') || searchParams.get('num') || '';
   const paramType = (searchParams.get('type') || 'PO').toUpperCase();
   const paramAmt = searchParams.get('amt') || '';
-  const paramCur = searchParams.get('cur') || 'INR';
+  const paramCur = searchParams.get('cur') || companyDefaultCurrency;
   const paramFb = searchParams.get('fb') || '';
   const paramCc = searchParams.get('cc') || searchParams.get('companyCode') || '';
   const paramCn = searchParams.get('cn') || searchParams.get('companyName') || '';
@@ -165,17 +167,9 @@ export default function DocumentVerificationPage() {
     fetchVerification();
   }, [token, paramDoc, paramType, paramCc, paramCn, paramLogo]);
 
-  const formatCurrency = (amt?: number, cur = 'INR') => {
+  const formatCurrency = (amt?: number, cur = companyDefaultCurrency) => {
     if (amt === undefined || amt === null) return '—';
-    try {
-      return new Intl.NumberFormat('en-IN', {
-        style: 'currency',
-        currency: cur,
-        minimumFractionDigits: 2,
-      }).format(amt);
-    } catch {
-      return `${cur} ${amt.toLocaleString()}`;
-    }
+    return formatAmount(amt, cur || companyDefaultCurrency);
   };
 
   const formatDate = (isoString?: string) => {

@@ -77,6 +77,7 @@ class SSEClient {
     'vendor_document_verified',
     'vendor_document_rejected',
     'vendor_updated',
+    'vendor_deleted',
     'vendor_queue_updated',
     'evaluation_scores_updated',
     'contract_signed',
@@ -95,6 +96,7 @@ class SSEClient {
     'item_master_updated',
     'item_master_deleted',
     'inventory_updated',
+    'currency_settings_updated',
   ];
 
   /**

@@ -92,7 +92,7 @@ export interface VendorInvitationRow {
   items?: Array<{ itemCode: string; itemName: string }> | null;
   selectedDocuments?: Array<{ name: string; isRequired: boolean }> | null;
   documentIds?: string[];
-  flexiFields?: Array<{ fieldKey?: string; label: string; fieldType: string; options?: string[] }> | null;
+  flexiFields?: Array<{ fieldKey?: string; label: string; fieldType: string; options?: string[]; validationRules?: import('./companySettingsService').FlexiFieldValidationRules | null }> | null;
   flexiFieldValues?: Record<string, string> | null;
 }
 
@@ -107,7 +107,7 @@ export interface SendInvitationPayload {
   notes?: string;
   items?: Array<{ itemCode: string; itemName: string }>;
   documentIds?: string[];
-  flexiFields?: Array<{ fieldKey: string; label: string; fieldType: string; options?: string[] }>;
+  flexiFields?: Array<{ fieldKey: string; label: string; fieldType: string; options?: string[]; validationRules?: import('./companySettingsService').FlexiFieldValidationRules | null }>;
   ndaMndaRequired?: boolean;
   ndaRequired?: boolean;
   mndaRequired?: boolean;
@@ -294,40 +294,38 @@ async function mockOnboardingQueue(): Promise<OnboardingVendor[]> {
 }
 
 async function apiOnboardingQueue(): Promise<OnboardingVendor[]> {
-  const selfReg = getSelfRegisteredVendors().map(mapSelfRegisteredToOnboarding);
-  let apiVendors: OnboardingVendor[] = [];
   try {
     const data = await apiRequest<{ vendors: Vendor[] }>('/procurement/vendor-approval-queue', {
       cacheTtlMs: 0,
       skipCacheBust: false,
     });
     const vendors = pickList<Vendor>(data, ['vendors']);
-    apiVendors = vendors.map((v) => {
-    const extended = v as Vendor & {
-      status?: string;
-      documentSummary?: DocumentSummary;
-      documents?: VendorDocument[];
-      phone?: string | null;
-      contactPerson?: string | null;
-      website?: string | null;
-      address?: string | null;
-      gstNumber?: string | null;
-      panNumber?: string | null;
-      bankName?: string | null;
-      bankAccountNumber?: string | null;
-      bankIfscCode?: string | null;
-      bankBranch?: string | null;
-      onboardingNotes?: string | null;
-      category?: string | null;
-      supplierType?: string | null;
-      location?: string | null;
-      createdAt?: string;
-      updatedAt?: string;
-      rejectionReason?: string;
-    };
-    // Normalize ACTIVE to APPROVED so both show under the Approved tab
-    const rawStatus = extended.status || 'PENDING_APPROVAL';
-    const normalizedStatus = rawStatus === 'ACTIVE' ? 'APPROVED' : rawStatus;
+    return vendors.map((v) => {
+      const extended = v as Vendor & {
+        status?: string;
+        documentSummary?: DocumentSummary;
+        documents?: VendorDocument[];
+        phone?: string | null;
+        contactPerson?: string | null;
+        website?: string | null;
+        address?: string | null;
+        gstNumber?: string | null;
+        panNumber?: string | null;
+        bankName?: string | null;
+        bankAccountNumber?: string | null;
+        bankIfscCode?: string | null;
+        bankBranch?: string | null;
+        onboardingNotes?: string | null;
+        category?: string | null;
+        supplierType?: string | null;
+        location?: string | null;
+        createdAt?: string;
+        updatedAt?: string;
+        rejectionReason?: string;
+      };
+      // Normalize ACTIVE to APPROVED so both show under the Approved tab
+      const rawStatus = extended.status || 'PENDING_APPROVAL';
+      const normalizedStatus = rawStatus === 'ACTIVE' ? 'APPROVED' : rawStatus;
       return {
         id: v.id,
         vendorNo: (v as any).vendorNo || (v as any).supplierCode || undefined,
@@ -358,17 +356,8 @@ async function apiOnboardingQueue(): Promise<OnboardingVendor[]> {
       };
     });
   } catch {
-    apiVendors = [];
+    return [];
   }
-  if (apiVendors.length > 0) {
-    const apiEmails = new Set(apiVendors.map((v) => (v.email || '').trim().toLowerCase()).filter(Boolean));
-    const apiIds = new Set(apiVendors.map((v) => String(v.id)).filter(Boolean));
-    const filteredSelfReg = selfReg.filter(
-      (s) => !apiEmails.has((s.email || '').trim().toLowerCase()) && !apiIds.has(String(s.id))
-    );
-    return [...filteredSelfReg, ...apiVendors];
-  }
-  return selfReg;
 }
 
 async function mockVendors(): Promise<Vendor[]> {

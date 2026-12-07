@@ -438,25 +438,25 @@ export default function TaskInboxPopover({
                         {task.status === 'completed' ? (
                           <>
                             <span className="task-badge task-badge--completed">
-                              <CheckCircle2 size={11} /> Completed
+                              <CheckCircle2 size={12} /> Completed
                             </span>
                             {task.currentAssigneeId && task.assignedToId && task.currentAssigneeId !== task.assignedToId && (
                               <span className="task-badge task-badge--reassigned">
-                                <ArrowRight size={11} /> {isCurrentAssignee ? 'Delegated to you' : 'Reassigned'}
+                                <ArrowRight size={12} /> {isCurrentAssignee ? 'Delegated to you' : 'Reassigned'}
                               </span>
                             )}
                           </>
                         ) : overdue ? (
                           <span className="task-badge task-badge--overdue">
-                            <Clock size={11} /> Overdue
+                            <Clock size={12} /> Overdue
                           </span>
                         ) : task.currentAssigneeId && task.assignedToId && task.currentAssigneeId !== task.assignedToId ? (
                           <span className="task-badge task-badge--reassigned">
-                            <ArrowRight size={11} /> {isCurrentAssignee ? 'Delegated to you' : 'Reassigned'}
+                            <ArrowRight size={12} /> {isCurrentAssignee ? 'Delegated to you' : 'Reassigned'}
                           </span>
                         ) : (
                           <span className="task-badge task-badge--pending">
-                            <Clock size={11} /> Pending
+                            <Clock size={12} /> Pending
                           </span>
                         )}
                       </div>
@@ -464,12 +464,12 @@ export default function TaskInboxPopover({
                       {/* Metadata row: Deadline & Assigner */}
                       <div className="task-card__meta">
                         <span className="task-card__meta-item" title="Deadline">
-                          <Calendar size={12} />
+                          <Calendar size={13} />
                           <span>{formatDeadline(task.deadline)}</span>
                         </span>
 
                         <span className="task-card__meta-item" title="Assigned By">
-                          <User size={12} />
+                          <User size={13} />
                           <span>
                             By: <strong>{task.assignedBy?.fullName || 'Assigner'}</strong>
                           </span>
@@ -477,7 +477,7 @@ export default function TaskInboxPopover({
 
                         {/* Current Assignee (Updated in real-time for original assigner) */}
                         <span className="task-card__meta-item task-card__meta-assignee" title="Current Assignee">
-                          <UserCheck size={12} />
+                          <UserCheck size={13} />
                           <span>
                             Assigned to:{' '}
                             <strong className="text-primary-600 dark:text-primary-400">
@@ -488,7 +488,7 @@ export default function TaskInboxPopover({
 
                         {task.attachments && task.attachments.length > 0 && (
                           <span className="task-card__meta-item task-card__meta-files">
-                            <FileText size={12} />
+                            <FileText size={13} />
                             <span>{task.attachments.length} file(s)</span>
                           </span>
                         )}
@@ -550,7 +550,7 @@ export default function TaskInboxPopover({
                       </div>
                       <div className="task-reassign-picker__controls">
                         {companyUsers.length === 0 ? (
-                          <div style={{ fontSize: 11, color: 'var(--text-secondary)', padding: '6px 0' }}>
+                          <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', padding: '6px 0' }}>
                             Loading company colleagues...
                           </div>
                         ) : (

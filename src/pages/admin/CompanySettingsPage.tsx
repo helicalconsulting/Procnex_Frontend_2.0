@@ -2,21 +2,28 @@ import LandingTable, { type LandingColumn } from '../../components/shared/Landin
 import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import { useServiceData } from '../../hooks/useServiceData';
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
-import { companySettingsService, ALLOWED_CONTRACT_UPLOAD_EXTENSIONS, type Department, type Category, type Unit, type Position, type Warehouse, type PaymentTerm, type CompanyProfile, type EmailTemplate, type RequiredDocument, type DocumentTemplate, type ContractTemplate, type FormFieldConfig, type SequenceSetting, type ItemClass, type SupplierClass } from '../../services/companySettingsService';
+import { companySettingsService, ALLOWED_CONTRACT_UPLOAD_EXTENSIONS, type Department, type Category, type Unit, type Position, type Warehouse, type PaymentTerm, type CompanyProfile, type EmailTemplate, type RequiredDocument, type DocumentTemplate, type ContractTemplate, type FormFieldConfig, type CompanyLov, type FlexiFieldValidationRules, type SequenceSetting, type ItemClass, type SupplierClass } from '../../services/companySettingsService';
+import {
+  DEFAULT_FLEXI_ALLOWED_FILE_TYPES,
+  DEFAULT_FLEXI_MAX_FILE_SIZE_MB,
+  FLEXI_FILE_TYPE_PRESETS,
+  formatFlexiValidationSummary,
+} from '../../utils/flexiFieldValidation';
 import { invalidateApiCache } from '../../api/client';
 import {
   Plus, X, Edit3, Building2, Tag, ChevronDown, ChevronRight, Search,
   Save, Settings, Trash2, Ruler, Users, CreditCard, Mail, Phone, FileText, RotateCcw, Clock,
   Palette, Image, FileSignature, Eye, Upload, Loader2, ArrowRight, ArrowLeft, Sparkles, AlertTriangle, CheckCircle2, Info, FileCheck, Globe, Hash,
   Lock, Unlock, ShieldCheck, Key, EyeOff, Check, Copy, Send, RefreshCw, Wallet, Boxes, Truck,
-  Columns, Maximize2, Minimize2,
+  Columns, Maximize2, Minimize2, ExternalLink,
 } from 'lucide-react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { useLanguage } from '../../context/LanguageContext';
 import ImageCropperModal from '../../components/shared/ImageCropperModal';
 import { MessageStrip, inferMessageType } from '../../components/shared/MessageStrip';
 import { useBranding } from '../../context/BrandingContext';
-import { CurrencySelector, useCurrency } from '../../components/shared/CurrencyMaster';
+import { useCurrency } from '../../components/shared/CurrencyMaster';
+import { CurrencyExchangeWorkspace } from '../../components/admin/company-settings/CurrencyExchangeWorkspace';
 import RichTextEditor, { type RichTextEditorRef } from '../../components/shared/RichTextEditor';
 import '../../components/shared/RichTextEditor.css';
 import './CompanySettingsPage.css';
@@ -30,6 +37,15 @@ import { SettingsModal } from '../../components/admin/company-settings/SettingsM
 import { sequenceErrors, sequencePreview, SEQUENCE_TYPES } from '../../components/admin/company-settings/serializationModel';
 import { SerializationWorkspace } from '../../components/admin/company-settings/SerializationWorkspace';
 import { BudgetLogicWorkspace } from '../../components/admin/company-settings/BudgetLogicWorkspace';
+import { FormLovManager } from '../../components/admin/company-settings/FormLovManager';
+import { BranchSettingsPermissionsModal } from '../../components/admin/company-settings/BranchSettingsPermissionsModal';
+import {
+  BRANCH_SETTING_FLAG_DEFS,
+  hasAnyBranchSettingFlag,
+  resolveBranchSettingsFlags,
+  type BranchSettingFlagKey,
+  type BranchSettingsFlagsMap,
+} from '../../constants/branchSettingsFlags';
 import './company-settings-workspace.css';
 import { DocumentPreview } from '../../components/shared/DocumentPreview';
 import SignatureSection from '../../components/shared/SignatureSection';
@@ -1110,8 +1126,11 @@ const EMAIL_TEMPLATE_LABELS: Record<string, string> = {
   vendor_approval_credentials: 'Vendor Portal Credentials',
   vendor_password_setup: 'Vendor Password Setup',
   vendor_rejection_resubmit: 'Onboarding Revision Required',
+  vendor_invite_expired_notice: 'Vendor Invitation Expired (Customer Notice)',
+  vendor_rejection: 'Vendor Rejection Notice',
   rfq_invitation: 'RFQ Invitation (Existing Vendor)',
   new_vendor_rfq_invitation: 'RFQ Invitation (New Vendor)',
+  rfq_approval: 'RFQ Approval Request',
   quotation_approval: 'Quotation Approval Request',
   quotation_submitted: 'Quotation Submitted Notification',
   vendor_winning: 'Vendor Winning Notification',
@@ -1120,6 +1139,23 @@ const EMAIL_TEMPLATE_LABELS: Record<string, string> = {
   quotation_returned_review: 'Quotation Returned for Re-review',
   po_to_vendor: 'Purchase Order to Vendor',
   po_info_copy: 'PO Info Copy (CC Vendors)',
+  po_approval: 'Purchase Order Approval Request',
+  po_returned: 'Purchase Order Returned',
+  invoice_approval: 'Purchase Invoice Approval Request',
+  invoice_submission_info: 'Invoice Submitted (Info Copy)',
+  vendor_invoice_received: 'Vendor Invoice Received',
+  vendor_dispatch_note_received: 'Vendor Dispatch Note Received',
+  payment_approval: 'Payment Voucher Approval Request',
+  payment_voucher_created: 'Payment Voucher Created (Vendor Notice)',
+  contract_to_vendor: 'Contract Sent to Vendor',
+  contract_signed_admin: 'Contract Signed by Vendor (Admin Alert)',
+  contract_terminated_vendor: 'Contract Terminated (Vendor Notice)',
+  document_expiration_alert: 'Vendor Document Expiration Alert',
+  form_approval: 'Form Submission Approval Request',
+  form_return: 'Form Submission Returned',
+  form_returned_review: 'Form Returned for Re-review',
+  custom_form_assigned: 'Custom Form Assigned to Vendor',
+  custom_form_submitted: 'Custom Form Submitted by Vendor',
 };
 
 const EMAIL_TEMPLATE_KEYS = Object.keys(EMAIL_TEMPLATE_LABELS);
@@ -1131,6 +1167,11 @@ const EMAIL_PLACEHOLDERS: Record<string, string> = {
   '{{rfqNumber}}': 'RFQ number',
   '{{rfqTitle}}': 'RFQ title',
   '{{poNumber}}': 'Purchase Order number',
+  '{{invoiceNumber}}': 'Invoice number',
+  '{{voucherNumber}}': 'Payment Voucher number',
+  '{{contractNumber}}': 'Contract number',
+  '{{contractValue}}': 'Contract value',
+  '{{currency}}': 'Currency code',
   '{{winningVendorName}}': 'Name of the winning vendor',
   '{{returnedByLevel}}': 'Approval level number',
   '{{invitationExpiryDays}}': 'Number of days until the onboarding invitation expires (set in Company Settings > Time Limits)',
@@ -1208,12 +1249,83 @@ export default function CompanySettingsPage() {
 
   const isSuperAdmin = (roles || []).some((r: any) => {
     const roleStr = String(typeof r === 'string' ? r : r?.roleName || r?.name || '').toLowerCase().trim();
-    return roleStr === 'super admin' || roleStr === 'superadmin';
+    return (
+      roleStr === 'super admin' ||
+      roleStr === 'superadmin' ||
+      roleStr === 'administrator' ||
+      roleStr === 'company_admin'
+    );
   });
 
-  const hasCreatePermission = isSuperAdmin;
+  const isBranchAdmin = (roles || []).some((r: any) => {
+    const roleStr = String(typeof r === 'string' ? r : r?.roleName || r?.name || '').toLowerCase().trim();
+    return (
+      roleStr === 'admin' ||
+      roleStr === 'branch admin' ||
+      roleStr === 'branch_admin' ||
+      roleStr === 'branch manager' ||
+      roleStr === 'branch_manager'
+    );
+  });
+
+  const [branchFlags, setBranchFlags] = useState<BranchSettingsFlagsMap>(() =>
+    resolveBranchSettingsFlags(user?.branchSettingsFlags)
+  );
+  const [branchFlagsLoaded, setBranchFlagsLoaded] = useState<boolean>(isSuperAdmin);
+  const [showBranchPermissionsModal, setShowBranchPermissionsModal] = useState(false);
+
+  useEffect(() => {
+    if (isSuperAdmin) {
+      setBranchFlagsLoaded(true);
+      return;
+    }
+    if (!isBranchAdmin) {
+      setBranchFlagsLoaded(true);
+      return;
+    }
+    let cancelled = false;
+    companySettingsService
+      .getMyBranchSettingsFlags()
+      .then((res) => {
+        if (!cancelled) {
+          setBranchFlags(resolveBranchSettingsFlags(res.flags));
+          setBranchFlagsLoaded(true);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setBranchFlagsLoaded(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isSuperAdmin, isBranchAdmin]);
+
+  const hasFlag = useCallback(
+    (flagKey: BranchSettingFlagKey): boolean => {
+      if (isSuperAdmin) return true;
+      return Boolean(branchFlags[flagKey]);
+    },
+    [isSuperAdmin, branchFlags]
+  );
+
+  const canAccessCompanySettings =
+    isSuperAdmin || (isBranchAdmin && hasAnyBranchSettingFlag(branchFlags));
+
+  const visibleTabs = useMemo(() => {
+    if (isSuperAdmin) return TABS;
+    return TABS.filter((tab) =>
+      BRANCH_SETTING_FLAG_DEFS.some((def) => def.tab === tab.key && branchFlags[def.key] === true)
+    );
+  }, [isSuperAdmin, branchFlags]);
+
+  const visibleDetailTabs = useMemo(
+    () => visibleTabs.map(({ key, label, icon }) => ({ id: key, label, icon })),
+    [visibleTabs]
+  );
+
+  const hasCreatePermission = canAccessCompanySettings;
   const [viewOnlyBypass, setViewOnlyBypass] = useState(false);
-  const canCreateSettings = isSuperAdmin && !viewOnlyBypass;
+  const canCreateSettings = canAccessCompanySettings && !viewOnlyBypass;
   const noPermissionTitle = "Super Admin has not allowed this action. You do not have permission to modify company settings.";
   const disabledActionStyle = !canCreateSettings ? { opacity: 0.6, cursor: 'not-allowed', pointerEvents: 'auto' as const } : undefined;
 
@@ -1222,8 +1334,10 @@ export default function CompanySettingsPage() {
   const [isUnlocked, setIsUnlocked] = useState<boolean>(false);
   const [checkingPasscodeStatus, setCheckingPasscodeStatus] = useState<boolean>(true);
 
-  // Only Super Admin fetches settings data when unlocked or open access
-  const isDataFetchEnabled = isSuperAdmin && (isUnlocked || (!checkingPasscodeStatus && !isPasscodeProtected) || !canCreateSettings);
+  // Super Admin or authorized Branch Admin fetches settings data
+  const isDataFetchEnabled =
+    canAccessCompanySettings &&
+    (!isSuperAdmin || isUnlocked || (!checkingPasscodeStatus && !isPasscodeProtected) || !canCreateSettings);
 
   // Data
   const { data: departments, loading, reload } = useServiceData(
@@ -1624,6 +1738,14 @@ export default function CompanySettingsPage() {
   const [showCurrentPasscodeText, setShowCurrentPasscodeText] = useState<boolean>(false);
 
   useEffect(() => {
+    if (!isSuperAdmin && !branchFlagsLoaded) return;
+    if (!hasFlag('general.access_password')) {
+      setIsUnlocked(true);
+      setIsPasscodeProtected(false);
+      setCheckingPasscodeStatus(false);
+      return;
+    }
+
     let isMounted = true;
     (async () => {
       try {
@@ -1651,7 +1773,7 @@ export default function CompanySettingsPage() {
       isMounted = false;
       sessionStorage.removeItem('heliflow_cs_unlocked');
     };
-  }, []);
+  }, [isSuperAdmin, branchFlagsLoaded, hasFlag]);
 
   const handleUnlock = useCallback(async (e: React.FormEvent) => {
     e.preventDefault();
@@ -2399,6 +2521,34 @@ export default function CompanySettingsPage() {
     const backendBase = (API_BASE || 'http://localhost:3000/api').replace(/\/api\/?$/, '');
     const cleanPath = url.startsWith('/') ? url : `/${url}`;
     return `${backendBase}${cleanPath}`;
+  };
+
+  /** Clean uploaded contract file names by stripping leading timestamp/UUID prefixes and normalizing underscores. */
+  const formatSourceFileName = (fileName?: string | null, fileUrl?: string | null): string => {
+    let raw = (fileName || '').trim();
+    if (!raw && fileUrl) {
+      const cleanUrl = fileUrl.split('?')[0].split('#')[0];
+      raw = cleanUrl.split('/').pop() || '';
+    }
+    if (!raw) return 'PDF/DOC';
+
+    try {
+      raw = decodeURIComponent(raw);
+    } catch {
+      // keep raw if malformed URI sequence
+    }
+
+    const stripped = raw
+      .replace(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}[-_]+/i, '')
+      .replace(/^\d{10,16}[-_]+/, '');
+
+    const dotIdx = stripped.lastIndexOf('.');
+    if (dotIdx > 0) {
+      const stem = stripped.slice(0, dotIdx).replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
+      const ext = stripped.slice(dotIdx);
+      return stem ? `${stem}${ext}` : stripped;
+    }
+    return stripped.replace(/_/g, ' ').replace(/\s+/g, ' ').trim() || 'PDF/DOC';
   };
 
   const handleInsertPlaceholderTag = (tagCode: string) => {
@@ -3281,17 +3431,90 @@ export default function CompanySettingsPage() {
   const [selectedFormKey, setSelectedFormKey] = useState<string | null>(null);
   const [formCustomFields, setFormCustomFields] = useState<FormFieldConfig[]>([]);
   const [formFieldsLoading, setFormFieldsLoading] = useState(false);
+  const [editingFieldId, setEditingFieldId] = useState<string | null>(null);
   const [newFieldName, setNewFieldName] = useState('');
   const [newFieldType, setNewFieldType] = useState('alphabetical');
+  const [newFieldRequired, setNewFieldRequired] = useState(true);
   const [dropdownOptions, setDropdownOptions] = useState<string[]>([]);
   const [newOptionInput, setNewOptionInput] = useState('');
+  const [valMinLength, setValMinLength] = useState('');
+  const [valMaxLength, setValMaxLength] = useState('');
+  const [valAllowSpaces, setValAllowSpaces] = useState(true);
+  const [valAllowDecimal, setValAllowDecimal] = useState(false);
+  const [valDecimalPlaces, setValDecimalPlaces] = useState('2');
+  const [valDateRule, setValDateRule] = useState<'any' | 'past' | 'future' | 'range'>('any');
+  const [valMinDate, setValMinDate] = useState('');
+  const [valMaxDate, setValMaxDate] = useState('');
+  const [valMinSelections, setValMinSelections] = useState('');
+  const [valMaxSelections, setValMaxSelections] = useState('');
+  const [valAllowedFileTypes, setValAllowedFileTypes] = useState<string[]>([...DEFAULT_FLEXI_ALLOWED_FILE_TYPES]);
+  const [valMaxFileSizeMb, setValMaxFileSizeMb] = useState(String(DEFAULT_FLEXI_MAX_FILE_SIZE_MB));
   const [addingFormField, setAddingFormField] = useState(false);
+  const [lovs, setLovs] = useState<CompanyLov[]>([]);
+  const [lovsLoading, setLovsLoading] = useState(false);
+
+  const fetchLovs = useCallback(async () => {
+    setLovsLoading(true);
+    try {
+      const list = await companySettingsService.listLovs();
+      setLovs(list);
+    } catch {
+      setLovs([]);
+    } finally {
+      setLovsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (activeTab === 'forms') {
+      fetchLovs();
+    }
+  }, [activeTab, fetchLovs]);
+
+  const resetFlexiFieldBuilder = useCallback(() => {
+    setEditingFieldId(null);
+    setNewFieldName('');
+    setNewFieldType('alphabetical');
+    setNewFieldRequired(true);
+    setDropdownOptions([]);
+    setNewOptionInput('');
+    setValMinLength('');
+    setValMaxLength('');
+    setValAllowSpaces(true);
+    setValAllowDecimal(false);
+    setValDecimalPlaces('2');
+    setValDateRule('any');
+    setValMinDate('');
+    setValMaxDate('');
+    setValMinSelections('');
+    setValMaxSelections('');
+    setValAllowedFileTypes([...DEFAULT_FLEXI_ALLOWED_FILE_TYPES]);
+    setValMaxFileSizeMb(String(DEFAULT_FLEXI_MAX_FILE_SIZE_MB));
+  }, []);
+
+  const handleFieldTypeChange = (nextType: string) => {
+    setNewFieldType(nextType);
+    setDropdownOptions([]);
+    setNewOptionInput('');
+    setValMinLength('');
+    setValMaxLength('');
+    setValAllowSpaces(true);
+    setValAllowDecimal(false);
+    setValDecimalPlaces('2');
+    setValDateRule('any');
+    setValMinDate('');
+    setValMaxDate('');
+    setValMinSelections('');
+    setValMaxSelections('');
+    setValAllowedFileTypes([...DEFAULT_FLEXI_ALLOWED_FILE_TYPES]);
+    setValMaxFileSizeMb(String(DEFAULT_FLEXI_MAX_FILE_SIZE_MB));
+  };
 
   const handleAddDropdownOption = () => {
     const trimmed = newOptionInput.trim();
     if (!trimmed) return;
     if (dropdownOptions.includes(trimmed)) {
-      setPageMsg('This option already exists.');
+      setPageMsg(newFieldType === 'checkbox' ? 'This checkbox name already exists.' : 'This option already exists.');
       return;
     }
     setDropdownOptions((prev) => [...prev, trimmed]);
@@ -3302,9 +3525,25 @@ export default function CompanySettingsPage() {
     setDropdownOptions((prev) => prev.filter((_, idx) => idx !== indexToRemove));
   };
 
+  const toggleAllowedFilePreset = (extensions: readonly string[]) => {
+    setValAllowedFileTypes((prev) => {
+      const allSelected = extensions.every((ext) => prev.includes(ext));
+      if (allSelected) {
+        return prev.filter((ext) => !extensions.includes(ext));
+      }
+      return Array.from(new Set([...prev, ...extensions]));
+    });
+  };
+
   const AVAILABLE_FORMS = [
     { key: 'vendor_onboarding', label: 'Vendor Onboarding Form' },
     { key: 'rfq_information', label: 'RFQ Information Form' },
+    { key: 'purchase_requisition', label: 'Purchase Requisition (PR)' },
+    { key: 'purchase_order', label: 'Purchase Order (PO)' },
+    { key: 'purchase_invoice', label: 'Purchase Invoice (PI)' },
+    { key: 'dispatch_note', label: 'Dispatch Note' },
+    { key: 'payment_voucher', label: 'Payment Voucher' },
+    { key: 'grn', label: 'Goods Received Note (GRN)' },
   ];
 
   const fetchFormFields = useCallback(async (formKey: string) => {
@@ -3322,41 +3561,195 @@ export default function CompanySettingsPage() {
 
   const handleSelectForm = useCallback((formKey: string) => {
     setSelectedFormKey(formKey);
+    resetFlexiFieldBuilder();
     fetchFormFields(formKey);
-  }, [fetchFormFields]);
+  }, [fetchFormFields, resetFlexiFieldBuilder]);
+
+  const handleEditFormField = useCallback((field: FormFieldConfig) => {
+    const rules = field.validationRules || {};
+    setEditingFieldId(field.id || null);
+    setNewFieldName(field.label);
+    setNewFieldType(field.fieldType);
+    setNewFieldRequired(field.fieldType === 'checkbox' ? rules.required === true : rules.required !== false);
+    setDropdownOptions(Array.isArray(field.options) ? [...field.options] : []);
+    setNewOptionInput('');
+    setValMinLength(rules.minLength !== undefined ? String(rules.minLength) : '');
+    setValMaxLength(rules.maxLength !== undefined ? String(rules.maxLength) : '');
+    setValAllowSpaces(rules.allowSpaces !== false);
+    setValAllowDecimal(Boolean(rules.allowDecimal));
+    setValDecimalPlaces(rules.decimalPlaces !== undefined ? String(rules.decimalPlaces) : '2');
+    setValDateRule(rules.dateRule || 'any');
+    setValMinDate(rules.minDate || '');
+    setValMaxDate(rules.maxDate || '');
+    setValMinSelections(rules.minSelections !== undefined ? String(rules.minSelections) : '');
+    setValMaxSelections(rules.maxSelections !== undefined ? String(rules.maxSelections) : '');
+    setValAllowedFileTypes(
+      rules.allowedFileTypes && rules.allowedFileTypes.length > 0
+        ? [...rules.allowedFileTypes]
+        : [...DEFAULT_FLEXI_ALLOWED_FILE_TYPES]
+    );
+    setValMaxFileSizeMb(
+      rules.maxFileSizeMb !== undefined ? String(rules.maxFileSizeMb) : String(DEFAULT_FLEXI_MAX_FILE_SIZE_MB)
+    );
+  }, []);
 
   const handleAddCustomField = useCallback(async () => {
     if (!selectedFormKey || !newFieldName.trim()) return;
-    if (newFieldType === 'dropdown' && dropdownOptions.length === 0) {
+
+    // Auto-include pending option/checkbox name if typed in the input box
+    const pendingOpt = newOptionInput.trim();
+    const effectiveOptions = (newFieldType === 'dropdown' || newFieldType === 'checkbox')
+      ? (pendingOpt && !dropdownOptions.includes(pendingOpt) ? [...dropdownOptions, pendingOpt] : dropdownOptions)
+      : [];
+
+    if (newFieldType === 'dropdown' && effectiveOptions.length === 0) {
       setPageMsg('Please add at least one option for the dropdown field.');
       return;
     }
+    if (newFieldType === 'checkbox' && effectiveOptions.length === 0) {
+      setPageMsg('Please enter at least one checkbox name.');
+      return;
+    }
+
+    const rules: FlexiFieldValidationRules = { required: newFieldRequired };
+
+    if (newFieldType === 'alphabetical' || newFieldType === 'alphanumeric' || newFieldType === 'number') {
+      const minL = valMinLength.trim() !== '' ? parseInt(valMinLength, 10) : undefined;
+      const maxL = valMaxLength.trim() !== '' ? parseInt(valMaxLength, 10) : undefined;
+      if (minL !== undefined && (isNaN(minL) || minL < 0)) {
+        setPageMsg('Min string length must be 0 or greater.');
+        return;
+      }
+      if (maxL !== undefined && (isNaN(maxL) || maxL < 1)) {
+        setPageMsg('Max string length must be at least 1.');
+        return;
+      }
+      if (minL !== undefined && maxL !== undefined && minL > maxL) {
+        setPageMsg('Min string length cannot be greater than max string length.');
+        return;
+      }
+      if (minL !== undefined) rules.minLength = minL;
+      if (maxL !== undefined) rules.maxLength = maxL;
+    }
+
+    if (newFieldType === 'alphanumeric') {
+      rules.allowSpaces = valAllowSpaces;
+    }
+
+    if (newFieldType === 'number') {
+      rules.allowDecimal = valAllowDecimal;
+      if (valAllowDecimal) {
+        const dp = valDecimalPlaces.trim() !== '' ? parseInt(valDecimalPlaces, 10) : 2;
+        if (isNaN(dp) || dp < 0 || dp > 10) {
+          setPageMsg('Decimal places must be between 0 and 10.');
+          return;
+        }
+        rules.decimalPlaces = dp;
+      }
+    }
+
+    if (newFieldType === 'date') {
+      rules.dateRule = valDateRule;
+      if (valDateRule === 'range') {
+        if (valMinDate) rules.minDate = valMinDate;
+        if (valMaxDate) rules.maxDate = valMaxDate;
+        if (valMinDate && valMaxDate && valMinDate > valMaxDate) {
+          setPageMsg('Min date cannot be after max date.');
+          return;
+        }
+      }
+    }
+
+    if (newFieldType === 'checkbox' && effectiveOptions.length > 1) {
+      const minS = valMinSelections.trim() !== '' ? parseInt(valMinSelections, 10) : undefined;
+      const maxS = valMaxSelections.trim() !== '' ? parseInt(valMaxSelections, 10) : undefined;
+      if (minS !== undefined && (isNaN(minS) || minS < 0 || minS > effectiveOptions.length)) {
+        setPageMsg(`Min selections must be between 0 and ${effectiveOptions.length}.`);
+        return;
+      }
+      if (maxS !== undefined && (isNaN(maxS) || maxS < 1 || maxS > effectiveOptions.length)) {
+        setPageMsg(`Max selections must be between 1 and ${effectiveOptions.length}.`);
+        return;
+      }
+      if (minS !== undefined && maxS !== undefined && minS > maxS) {
+        setPageMsg('Min selections cannot exceed max selections.');
+        return;
+      }
+      if (minS !== undefined) rules.minSelections = minS;
+      if (maxS !== undefined) rules.maxSelections = maxS;
+    }
+
+    if (newFieldType === 'attachment') {
+      if (valAllowedFileTypes.length === 0) {
+        setPageMsg('Please select at least one allowed file type.');
+        return;
+      }
+      const maxMb = valMaxFileSizeMb.trim() !== '' ? parseFloat(valMaxFileSizeMb) : DEFAULT_FLEXI_MAX_FILE_SIZE_MB;
+      if (isNaN(maxMb) || maxMb <= 0 || maxMb > 100) {
+        setPageMsg('Max file size must be between 0.1 and 100 MB.');
+        return;
+      }
+      rules.allowedFileTypes = valAllowedFileTypes;
+      rules.maxFileSizeMb = maxMb;
+    }
+
     setAddingFormField(true);
     try {
-      const fieldKey = `cf_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
-      await companySettingsService.createFormFieldConfig({
-        formKey: selectedFormKey,
-        fieldKey,
-        label: newFieldName.trim(),
-        fieldType: newFieldType,
-        sectionKey: 'custom_fields',
-        sectionLabel: 'Custom Fields',
-        sortOrder: formCustomFields.length,
-        isVisible: true,
-        options: newFieldType === 'dropdown' ? dropdownOptions : [],
-      });
-      setNewFieldName('');
-      setNewFieldType('alphabetical');
-      setDropdownOptions([]);
-      setNewOptionInput('');
+      if (editingFieldId) {
+        await companySettingsService.updateFormFieldConfig(editingFieldId, {
+          label: newFieldName.trim(),
+          fieldType: newFieldType,
+          options: effectiveOptions,
+          validationRules: rules,
+        });
+        setPageMsg('Flexi field updated successfully!');
+      } else {
+        const fieldKey = `cf_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+        await companySettingsService.createFormFieldConfig({
+          formKey: selectedFormKey,
+          fieldKey,
+          label: newFieldName.trim(),
+          fieldType: newFieldType,
+          sectionKey: 'custom_fields',
+          sectionLabel: 'Custom Fields',
+          sortOrder: formCustomFields.length,
+          isVisible: true,
+          options: effectiveOptions,
+          validationRules: rules,
+        });
+        setPageMsg('Flexi field created successfully!');
+      }
+      resetFlexiFieldBuilder();
       await fetchFormFields(selectedFormKey);
-      setPageMsg('Flexi field created successfully!');
     } catch (err) {
-      setPageMsg(err instanceof Error ? err.message : 'Failed to create flexi field');
+      setPageMsg(err instanceof Error ? err.message : 'Failed to save flexi field');
     } finally {
       setAddingFormField(false);
     }
-  }, [selectedFormKey, newFieldName, newFieldType, dropdownOptions, formCustomFields.length, fetchFormFields]);
+  }, [
+    selectedFormKey,
+    editingFieldId,
+    newFieldName,
+    newFieldType,
+    newFieldRequired,
+    dropdownOptions,
+    newOptionInput,
+    valMinLength,
+    valMaxLength,
+    valAllowSpaces,
+    valAllowDecimal,
+    valDecimalPlaces,
+    valDateRule,
+    valMinDate,
+    valMaxDate,
+    valMinSelections,
+    valMaxSelections,
+    valAllowedFileTypes,
+    valMaxFileSizeMb,
+    formCustomFields.length,
+    fetchFormFields,
+    resetFlexiFieldBuilder,
+  ]);
 
   const handleDeleteFormField = useCallback(async (id: string) => {
     if (!selectedFormKey) return;
@@ -4057,16 +4450,33 @@ export default function CompanySettingsPage() {
 
 
 
-  // ── Access Restricted Gate: Only Super Admin can access Company Settings ──
-  if (!isSuperAdmin) {
+  // Auto-switch to first allowed tab when Branch Admin lands on a restricted tab
+  useEffect(() => {
+    if (!isSuperAdmin && visibleTabs.length > 0 && !visibleTabs.some((t) => t.key === activeTab)) {
+      setActiveTab(visibleTabs[0].key);
+    }
+  }, [isSuperAdmin, visibleTabs, activeTab]);
+
+  // ── Access Restricted Gate: Super Admin or Branch Admin with >=1 enabled flag ──
+  if (!branchFlagsLoaded) {
+    return (
+      <div className="p-6 w-full">
+        <PageSkeleton />
+      </div>
+    );
+  }
+
+  if (!canAccessCompanySettings) {
     return (
       <div className="flex flex-col items-center justify-center min-h-[60vh] p-8 max-w-lg mx-auto text-center space-y-4">
         <div className="inline-flex p-4 rounded-2xl bg-destructive/10 text-destructive mb-2">
           <ShieldCheck size={40} />
         </div>
-        <h2 className="text-2xl font-bold text-foreground">Access Restricted to Super Admin</h2>
+        <h2 className="text-2xl font-bold text-foreground">Access Restricted</h2>
         <p className="text-sm text-muted-foreground leading-relaxed">
-          Company Settings is managed centrally for the entire organization. Only Super Administrators are authorized to view and modify company-wide settings.
+          {isBranchAdmin
+            ? 'No Company Settings sections have been enabled for your branch yet. Please contact your Super Administrator.'
+            : 'Company Settings is managed centrally for the entire organization. Only Super Administrators or authorized Branch Admins can access this area.'}
         </p>
         <Button onClick={() => navigate('/dashboard')}>Go to Dashboard</Button>
       </div>
@@ -4076,7 +4486,7 @@ export default function CompanySettingsPage() {
   // ── Early Return for Passcode Protection Gate ──
   // If user has Create permission and settings are passcode protected, prompt for passcode.
   // View-only users directly view settings in read-only mode without being locked out.
-  if (checkingPasscodeStatus && !isUnlocked && hasCreatePermission && !viewOnlyBypass) {
+  if (isSuperAdmin && checkingPasscodeStatus && !isUnlocked && hasCreatePermission && !viewOnlyBypass) {
     return (
       <div className="p-6 w-full">
         <PageSkeleton />
@@ -4186,7 +4596,19 @@ export default function CompanySettingsPage() {
             <h1><Settings size={22} /> Company Settings</h1>
             <p>Configure your organization's departments, categories, units, and payment terms</p>
           </div>
-          {!canCreateSettings && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            {isSuperAdmin && (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setShowBranchPermissionsModal(true)}
+                className="gap-1.5"
+              >
+                <ShieldCheck size={16} />
+                Branch Permissions
+              </Button>
+            )}
+            {!canCreateSettings && (
             <div style={{
               display: 'inline-flex',
               alignItems: 'center',
@@ -4221,6 +4643,7 @@ export default function CompanySettingsPage() {
               )}
             </div>
           )}
+          </div>
         </div>
       </div>
 
@@ -4239,7 +4662,7 @@ export default function CompanySettingsPage() {
         <DetailTabs
           id="settings"
           label="Company Settings categories"
-          tabs={SETTINGS_DETAIL_TABS}
+          tabs={visibleDetailTabs}
           activeTab={activeTab}
           onChange={handleTabChange}
         />
@@ -4251,6 +4674,7 @@ export default function CompanySettingsPage() {
         <div className="cs-tab-panel settings-general-grid">
           {(hasPendingChange || hasTimeLimitChanges || hasPortalNameChange) && <div className="settings-general-save" role="status"><span>Unsaved general settings</span><Button type="button" variant="outline" onClick={handleCurrencyCancel} disabled={savingCurrency}>Discard Changes</Button><Button type="button" onClick={handleSaveGeneralSettings} disabled={savingCurrency || (pendingInvitationExpiry !== null && pendingInvitationExpiry < 1) || (pendingResubmissionDeadline !== null && pendingResubmissionDeadline < 1)}><Save size={16}/>{savingCurrency ? 'Saving…' : 'Save General Settings'}</Button></div>}
           {/* ── Company Settings Passcode Security ── */}
+          {hasFlag('general.access_password') && (
           <div className="cs-section-card">
             <div className="cs-section-header">
               <div className="cs-section-header__left">
@@ -4362,26 +4786,20 @@ export default function CompanySettingsPage() {
               </div>
             </div>
           </div>
+          )}
 
-          <div className="cs-section-card">
-            <div className="cs-section-header">
-              <div className="cs-section-header__left">
-                <h2><Globe size={17} /> Default Currency</h2>
-                <p>Set the default currency used throughout the application for RFQs, quotations, invoices, and payments.</p>
-              </div>
-            </div>
-            <div className="cs-section-body">
-              <div className="cs-currency-row">
-                <CurrencySelector
-                  value={displayCurrency}
-                  onChange={handleCurrencySelect}
-                  size="md"
-                />
-              </div>
-            </div>
-          </div>
+          {hasFlag('general.currency_exchange') && (
+          <CurrencyExchangeWorkspace
+            displayCurrency={displayCurrency}
+            onSelectDefaultCurrency={handleCurrencySelect}
+            profile={profile}
+            onProfileUpdated={setProfile}
+            canEdit={canCreateSettings}
+          />
+          )}
 
           {/* ── System Language & Localization ── */}
+          {hasFlag('general.language') && (
           <div className="cs-section-card">
             <div className="cs-section-header">
               <div className="cs-section-header__left">
@@ -4452,8 +4870,10 @@ export default function CompanySettingsPage() {
               )}
             </div>
           </div>
+          )}
 
           {/* ── Portal Name ── */}
+          {hasFlag('general.portal_name') && (
           <div className="cs-section-card">
             <div className="cs-section-header">
               <div className="cs-section-header__left">
@@ -4479,7 +4899,9 @@ export default function CompanySettingsPage() {
 
             </div>
           </div>
+          )}
           {/* ── User Limit Configuration ── */}
+          {hasFlag('general.users_quota') && (
           <div className="cs-section-card">
             <div className="cs-section-header">
               <div className="cs-section-header__left">
@@ -4511,8 +4933,10 @@ export default function CompanySettingsPage() {
               </div>
             </div>
           </div>
+          )}
 
           {/* ── Time Limits ── */}
+          {hasFlag('general.vendor_time_limits') && (
           <div className="cs-section-card">
             <div className="cs-section-header">
               <div className="cs-section-header__left">
@@ -4585,8 +5009,10 @@ export default function CompanySettingsPage() {
 
             </div>
           </div>
+          )}
 
           {/* ── Payment Terms ── */}
+          {hasFlag('general.payment_terms') && (
           <div className="cs-section-card">
             <div className="cs-section-header">
               <div className="cs-section-header__left">
@@ -4629,8 +5055,10 @@ export default function CompanySettingsPage() {
               )}
             </div>
           </div>
+          )}
 
           {/* ── Units of Measure ── */}
+          {hasFlag('general.units') && (
           <div className="cs-section-card">
             <div className="cs-section-header">
               <div className="cs-section-header__left">
@@ -4678,6 +5106,7 @@ export default function CompanySettingsPage() {
 
             </div>
           </div>
+          )}
         </div>
       )}
 
@@ -4686,6 +5115,7 @@ export default function CompanySettingsPage() {
           ------------------------------------------------------- */}
       {activeTab === 'branding' && (
         <div className="cs-tab-panel">
+          {hasFlag('branding.white_label') && (
           <div className="cs-section-card">
             <div className="cs-section-header">
               <div className="cs-section-header__left">
@@ -5127,8 +5557,10 @@ export default function CompanySettingsPage() {
               </div>
             </div>
           </div>
+          )}
 
           {/* ── Multi-Tenant Email & Domain Branding Setup Card ──────── */}
+          {hasFlag('branding.email_domain') && (
           <div className="cs-section-card" style={{ marginTop: '24px' }}>
             <div className="cs-section-header">
               <div className="cs-section-header__left">
@@ -5406,6 +5838,7 @@ export default function CompanySettingsPage() {
               </div>
             </div>
           </div>
+          )}
         </div>
       )}
 
@@ -5414,6 +5847,7 @@ export default function CompanySettingsPage() {
           ------------------------------------------------------- */}
       {activeTab === 'departments' && (
         <div className="cs-tab-panel">
+          {hasFlag('departments.departments') && (
           <div className="cs-section-card">
             <div className="cs-section-header">
               <div className="cs-section-header__left">
@@ -5480,8 +5914,10 @@ export default function CompanySettingsPage() {
               )}
             </div>
           </div>
+          )}
 
           {/* ── Item Classes (Product Demand Classifications) ── */}
+          {hasFlag('departments.item_classes') && (
           <div className="cs-section-card" style={{ marginTop: 24 }}>
             <div className="cs-section-header">
               <div className="cs-section-header__left">
@@ -5578,8 +6014,10 @@ export default function CompanySettingsPage() {
               )}
             </div>
           </div>
+          )}
 
           {/* ── Supplier Classes (Vendor Classifications) ── */}
+          {hasFlag('departments.supplier_classes') && (
           <div className="cs-section-card" style={{ marginTop: 24 }}>
             <div className="cs-section-header">
               <div className="cs-section-header__left">
@@ -5659,6 +6097,7 @@ export default function CompanySettingsPage() {
               )}
             </div>
           </div>
+          )}
         </div>
       )}
 
@@ -5840,7 +6279,7 @@ export default function CompanySettingsPage() {
             <div className="cs-section-header">
               <div className="cs-section-header__left">
                 <h2><FileText size={17} /> Forms Settings</h2>
-                <p>Select a form below to configure its custom flexi fields and settings.</p>
+                <p>Select a form or data entry page below to configure its custom flexi fields and settings.</p>
               </div>
             </div>
             <div className="cs-section-body">
@@ -5868,13 +6307,20 @@ export default function CompanySettingsPage() {
               ) : (
                 <div className="cs-flexi-fields-section" style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
                   <div className="settings-flexi-create">
-                    <h3 style={{ fontSize: 16, fontWeight: 600, marginBottom: 8, color: 'var(--text-primary, #1e293b)' }}>
-                      Add New Custom Flexi Field for {AVAILABLE_FORMS.find(f => f.key === selectedFormKey)?.label}
-                    </h3>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 8 }}>
+                      <h3 style={{ fontSize: 16, fontWeight: 600, margin: 0, color: 'var(--text-primary, #1e293b)' }}>
+                        {editingFieldId ? 'Edit Custom Flexi Field' : `Add New Custom Flexi Field for ${AVAILABLE_FORMS.find(f => f.key === selectedFormKey)?.label}`}
+                      </h3>
+                      {editingFieldId && (
+                        <Button type="button" variant="outline" size="sm" onClick={resetFlexiFieldBuilder}>
+                          <X size={13} /> Cancel Edit
+                        </Button>
+                      )}
+                    </div>
                     <p style={{ fontSize: 14, color: 'var(--text-secondary, #64748b)', marginBottom: 14 }}>
-                      Pre-define new custom fields here so users on transaction screens can select and add them on demand.
+                      Pre-define custom fields and their corresponding validation rules so transaction screens enforce consistent data entry.
                     </p>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center' }}>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'flex-end' }}>
                       <SettingsField className="company-settings__field" style={{ flex: '1 1 200px' }}>
                         <label>Field Name</label>
                         <Input
@@ -5888,7 +6334,7 @@ export default function CompanySettingsPage() {
                         <label>Type</label>
                         <Select
                           value={newFieldType}
-                          onChange={(e) => setNewFieldType(e.target.value)}
+                          onChange={(e) => handleFieldTypeChange(e.target.value)}
                         >
                           <option value="alphabetical">Alphabetic</option>
                           <option value="alphanumeric">Alphanumeric</option>
@@ -5899,19 +6345,46 @@ export default function CompanySettingsPage() {
                           <option value="attachment">Attachment</option>
                         </Select>
                       </SettingsField>
-                      <div style={{ alignSelf: 'flex-end' }}>
+                      <label style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 8,
+                        height: 38,
+                        padding: '0 10px',
+                        fontSize: 13,
+                        fontWeight: 500,
+                        color: 'var(--text-primary, #1e293b)',
+                        cursor: 'pointer',
+                        userSelect: 'none',
+                      }}>
+                        <input
+                          type="checkbox"
+                          checked={newFieldRequired}
+                          onChange={(e) => setNewFieldRequired(e.target.checked)}
+                          style={{ width: 16, height: 16, cursor: 'pointer' }}
+                        />
+                        Required
+                      </label>
+                      <div>
                         <Button variant="default" size="default"
                           type="button"
                           className="settings-action"
                           onClick={handleAddCustomField}
-                          disabled={addingFormField || !newFieldName.trim() || (newFieldType === 'dropdown' && dropdownOptions.length === 0)}
+                          disabled={
+                            addingFormField ||
+                            !newFieldName.trim() ||
+                            (newFieldType === 'dropdown' && dropdownOptions.length === 0 && !newOptionInput.trim()) ||
+                            (newFieldType === 'checkbox' && dropdownOptions.length === 0 && !newOptionInput.trim())
+                          }
                         >
-                          <Plus size={14} /> {addingFormField ? 'Adding...' : 'Add Field'}
+                          {editingFieldId ? <Save size={14} /> : <Plus size={14} />}
+                          {addingFormField ? 'Saving...' : (editingFieldId ? 'Save Changes' : 'Add Field')}
                         </Button>
                       </div>
                     </div>
 
-                    {newFieldType === 'dropdown' && (
+                    {/* ── Corresponding Validation Rules per Field Type ── */}
+                    {(newFieldType === 'alphabetical' || newFieldType === 'alphanumeric') && (
                       <div style={{
                         marginTop: 14,
                         padding: '14px 16px',
@@ -5923,15 +6396,240 @@ export default function CompanySettingsPage() {
                         gap: 10,
                       }}>
                         <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary, #1e293b)' }}>
-                          Dropdown Options <span style={{ color: '#dc2626' }}>*</span>
+                          {newFieldType === 'alphabetical' ? 'Alphabetic String Length Validation' : 'Alphanumeric String Length & Format Validation'}
+                        </div>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'flex-end' }}>
+                          <SettingsField className="company-settings__field" style={{ width: 160 }}>
+                            <label>Min String Length</label>
+                            <Input
+                              type="number"
+                              min={0}
+                              max={5000}
+                              placeholder="e.g. 2"
+                              value={valMinLength}
+                              onChange={(e) => setValMinLength(e.target.value)}
+                            />
+                          </SettingsField>
+                          <SettingsField className="company-settings__field" style={{ width: 160 }}>
+                            <label>Max String Length</label>
+                            <Input
+                              type="number"
+                              min={1}
+                              max={5000}
+                              placeholder="e.g. 50"
+                              value={valMaxLength}
+                              onChange={(e) => setValMaxLength(e.target.value)}
+                            />
+                          </SettingsField>
+                          {newFieldType === 'alphanumeric' && (
+                            <label style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 8,
+                              height: 38,
+                              fontSize: 13,
+                              fontWeight: 500,
+                              color: 'var(--text-primary, #1e293b)',
+                              cursor: 'pointer',
+                            }}>
+                              <input
+                                type="checkbox"
+                                checked={valAllowSpaces}
+                                onChange={(e) => setValAllowSpaces(e.target.checked)}
+                                style={{ width: 16, height: 16, cursor: 'pointer' }}
+                              />
+                              Allow Spaces
+                            </label>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {newFieldType === 'number' && (
+                      <div style={{
+                        marginTop: 14,
+                        padding: '14px 16px',
+                        background: 'var(--surface-elevated, #f8fafc)',
+                        borderRadius: 8,
+                        border: '1px solid var(--border, #e2e8f0)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 10,
+                      }}>
+                        <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary, #1e293b)' }}>
+                          Numerical Validation (Decimal &amp; String Length)
+                        </div>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'flex-end' }}>
+                          <label style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 8,
+                            height: 38,
+                            paddingRight: 8,
+                            fontSize: 13,
+                            fontWeight: 500,
+                            color: 'var(--text-primary, #1e293b)',
+                            cursor: 'pointer',
+                          }}>
+                            <input
+                              type="checkbox"
+                              checked={valAllowDecimal}
+                              onChange={(e) => setValAllowDecimal(e.target.checked)}
+                              style={{ width: 16, height: 16, cursor: 'pointer' }}
+                            />
+                            Allow Decimal
+                          </label>
+                          {valAllowDecimal && (
+                            <SettingsField className="company-settings__field" style={{ width: 160 }}>
+                              <label>Decimal Places</label>
+                              <Input
+                                type="number"
+                                min={0}
+                                max={10}
+                                placeholder="e.g. 2"
+                                value={valDecimalPlaces}
+                                onChange={(e) => setValDecimalPlaces(e.target.value)}
+                              />
+                            </SettingsField>
+                          )}
+                          <SettingsField className="company-settings__field" style={{ width: 170 }}>
+                            <label>Min String Length</label>
+                            <Input
+                              type="number"
+                              min={0}
+                              max={5000}
+                              placeholder="e.g. 1"
+                              value={valMinLength}
+                              onChange={(e) => setValMinLength(e.target.value)}
+                            />
+                          </SettingsField>
+                          <SettingsField className="company-settings__field" style={{ width: 170 }}>
+                            <label>Max String Length</label>
+                            <Input
+                              type="number"
+                              min={1}
+                              max={5000}
+                              placeholder="e.g. 12"
+                              value={valMaxLength}
+                              onChange={(e) => setValMaxLength(e.target.value)}
+                            />
+                          </SettingsField>
+                        </div>
+                      </div>
+                    )}
+
+                    {newFieldType === 'date' && (
+                      <div style={{
+                        marginTop: 14,
+                        padding: '14px 16px',
+                        background: 'var(--surface-elevated, #f8fafc)',
+                        borderRadius: 8,
+                        border: '1px solid var(--border, #e2e8f0)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 10,
+                      }}>
+                        <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary, #1e293b)' }}>
+                          Date Validation Rules
+                        </div>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'flex-end' }}>
+                          <SettingsField className="company-settings__field" style={{ width: 210 }}>
+                            <label>Allowed Dates</label>
+                            <Select
+                              value={valDateRule}
+                              onChange={(e) => setValDateRule(e.target.value as 'any' | 'past' | 'future' | 'range')}
+                            >
+                              <option value="any">Any Date</option>
+                              <option value="past">Past / Today Only</option>
+                              <option value="future">Future / Today Only</option>
+                              <option value="range">Custom Date Range</option>
+                            </Select>
+                          </SettingsField>
+                          {valDateRule === 'range' && (
+                            <>
+                              <SettingsField className="company-settings__field" style={{ width: 170 }}>
+                                <label>Min Date</label>
+                                <Input
+                                  type="date"
+                                  value={valMinDate}
+                                  onChange={(e) => setValMinDate(e.target.value)}
+                                />
+                              </SettingsField>
+                              <SettingsField className="company-settings__field" style={{ width: 170 }}>
+                                <label>Max Date</label>
+                                <Input
+                                  type="date"
+                                  value={valMaxDate}
+                                  onChange={(e) => setValMaxDate(e.target.value)}
+                                />
+                              </SettingsField>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {(newFieldType === 'dropdown' || newFieldType === 'checkbox') && (
+                      <div style={{
+                        marginTop: 14,
+                        padding: '14px 16px',
+                        background: 'var(--surface-elevated, #f8fafc)',
+                        borderRadius: 8,
+                        border: '1px solid var(--border, #e2e8f0)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 10,
+                      }}>
+                        <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary, #1e293b)' }}>
+                          {newFieldType === 'checkbox' ? 'Checkbox Name(s) / Label(s)' : 'Dropdown Options'} <span style={{ color: '#dc2626' }}>*</span>
                           <span style={{ fontSize: 12, fontWeight: 400, color: 'var(--text-secondary, #64748b)', marginLeft: 8 }}>
-                            Add the selectable options for this dropdown
+                            {newFieldType === 'checkbox'
+                              ? 'Add the checkbox label (or multiple checkbox names for a group)'
+                              : 'Add the selectable options for this dropdown'}
                           </span>
                         </div>
+                        {lovs.length > 0 && (
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+                            <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-secondary, #64748b)' }}>
+                              Load from LOV:
+                            </span>
+                            <Select
+                              aria-label="Load options from LOV"
+                              value=""
+                              onChange={(e) => {
+                                const selectedLov = lovs.find((l) => l.id === e.target.value);
+                                if (!selectedLov) return;
+                                setDropdownOptions((prev) => {
+                                  const seen = new Set(prev.map((v) => v.toLowerCase()));
+                                  const next = [...prev];
+                                  for (const val of selectedLov.values) {
+                                    if (!seen.has(val.toLowerCase())) {
+                                      seen.add(val.toLowerCase());
+                                      next.push(val);
+                                    }
+                                  }
+                                  return next;
+                                });
+                              }}
+                              style={{ width: 220 }}
+                            >
+                              <option value="">-- Select LOV (e.g. Colors) --</option>
+                              {lovs.map((lov) => (
+                                <option key={lov.id} value={lov.id}>
+                                  {lov.name} ({lov.values.length})
+                                </option>
+                              ))}
+                            </Select>
+                          </div>
+                        )}
                         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                           <Input
                             type="text"
-                            placeholder="Type an option and press Add (e.g. Regular, Express)"
+                            placeholder={
+                              newFieldType === 'checkbox'
+                                ? 'Type a checkbox name and press Add (e.g. I agree to terms, or ISO 9001)'
+                                : 'Type an option and press Add (e.g. Regular, Express)'
+                            }
                             value={newOptionInput}
                             onChange={(e) => setNewOptionInput(e.target.value)}
                             onKeyDown={(e) => {
@@ -5949,7 +6647,7 @@ export default function CompanySettingsPage() {
                             onClick={handleAddDropdownOption}
                             disabled={!newOptionInput.trim()}
                           >
-                            <Plus size={13} /> Add Option
+                            <Plus size={13} /> {newFieldType === 'checkbox' ? 'Add Checkbox' : 'Add Option'}
                           </Button>
                         </div>
                         {dropdownOptions.length > 0 ? (
@@ -5983,7 +6681,7 @@ export default function CompanySettingsPage() {
                                     display: 'flex',
                                     alignItems: 'center',
                                   }}
-                                  title="Remove option"
+                                  title={newFieldType === 'checkbox' ? 'Remove checkbox' : 'Remove option'}
                                 >
                                   <X size={12} />
                                 </button>
@@ -5992,9 +6690,92 @@ export default function CompanySettingsPage() {
                           </div>
                         ) : (
                           <div style={{ fontSize: 12, color: '#dc2626' }}>
-                            At least one option is required to create a dropdown field.
+                            {newFieldType === 'checkbox'
+                              ? 'At least one checkbox name is required.'
+                              : 'At least one option is required to create a dropdown field.'}
                           </div>
                         )}
+                        {newFieldType === 'checkbox' && dropdownOptions.length > 1 && (
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginTop: 4 }}>
+                            <SettingsField className="company-settings__field" style={{ width: 160 }}>
+                              <label>Min Selections</label>
+                              <Input
+                                type="number"
+                                min={0}
+                                max={dropdownOptions.length}
+                                placeholder="e.g. 1"
+                                value={valMinSelections}
+                                onChange={(e) => setValMinSelections(e.target.value)}
+                              />
+                            </SettingsField>
+                            <SettingsField className="company-settings__field" style={{ width: 160 }}>
+                              <label>Max Selections</label>
+                              <Input
+                                type="number"
+                                min={1}
+                                max={dropdownOptions.length}
+                                placeholder={`e.g. ${dropdownOptions.length}`}
+                                value={valMaxSelections}
+                                onChange={(e) => setValMaxSelections(e.target.value)}
+                              />
+                            </SettingsField>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {newFieldType === 'attachment' && (
+                      <div style={{
+                        marginTop: 14,
+                        padding: '14px 16px',
+                        background: 'var(--surface-elevated, #f8fafc)',
+                        borderRadius: 8,
+                        border: '1px solid var(--border, #e2e8f0)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 10,
+                      }}>
+                        <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary, #1e293b)' }}>
+                          Attachment Validation Rules
+                        </div>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center' }}>
+                          {FLEXI_FILE_TYPE_PRESETS.map((preset) => {
+                            const checked = preset.extensions.every((ext) => valAllowedFileTypes.includes(ext));
+                            return (
+                              <label
+                                key={preset.id}
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 6,
+                                  fontSize: 13,
+                                  color: 'var(--text-primary, #1e293b)',
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => toggleAllowedFilePreset(preset.extensions)}
+                                  style={{ width: 15, height: 15, cursor: 'pointer' }}
+                                />
+                                {preset.label}
+                              </label>
+                            );
+                          })}
+                        </div>
+                        <SettingsField className="company-settings__field" style={{ width: 180 }}>
+                          <label>Max File Size (MB)</label>
+                          <Input
+                            type="number"
+                            min={1}
+                            max={100}
+                            step="0.5"
+                            placeholder="e.g. 10"
+                            value={valMaxFileSizeMb}
+                            onChange={(e) => setValMaxFileSizeMb(e.target.value)}
+                          />
+                        </SettingsField>
                       </div>
                     )}
                   </div>
@@ -6005,7 +6786,7 @@ export default function CompanySettingsPage() {
                       <div>Field Name</div>
                       <div>Type</div>
                       <div>Status</div>
-                      <div style={{ width: 80, textAlign: 'right' }}>Actions</div>
+                      <div style={{ width: 96, textAlign: 'right' }}>Actions</div>
                     </div>
 
                     {formFieldsLoading ? (
@@ -6016,81 +6797,120 @@ export default function CompanySettingsPage() {
                       </div>
                     ) : (
                       <div style={{ display: 'flex', flexDirection: 'column' }}>
-                        {formCustomFields.map((field) => (
-                          <div
-                            key={field.id}
-                            style={{
-                              padding: '12px 16px',
-                              borderBottom: '1px solid var(--border, #e2e8f0)',
-                              display: 'grid',
-                              gridTemplateColumns: '2fr 1fr 1fr auto',
-                              gap: 12,
-                              alignItems: 'center',
-                              fontSize: 15,
-                              background: 'var(--surface-card, #fff)',
-                              color: 'var(--text-primary, #1e293b)'
-                            }}
-                          >
-                            <div style={{ fontWeight: 500, color: 'var(--text-primary, #1e293b)' }}>
-                              {field.label}
-                              <span style={{ display: 'block', fontSize: 12, color: 'var(--text-secondary, #64748b)' }}>Key: {field.fieldKey}</span>
-                              {field.fieldType === 'dropdown' && field.options && field.options.length > 0 && (
-                                <div style={{ marginTop: 4, display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' }}>
-                                  <span style={{ fontSize: 11, color: 'var(--text-secondary, #64748b)', fontWeight: 600 }}>Options:</span>
-                                  {field.options.map((opt, optIdx) => (
-                                    <span
-                                      key={optIdx}
-                                      style={{
-                                        fontSize: 11,
-                                        background: 'rgba(var(--primary-rgb, 10, 110, 209), 0.08)',
-                                        border: '1px solid rgba(var(--primary-rgb, 10, 110, 209), 0.2)',
-                                        color: 'var(--primary-500, #0a6ed1)',
-                                        padding: '1px 6px',
-                                        borderRadius: 8,
-                                        fontWeight: 500,
-                                      }}
-                                    >
-                                      {opt}
+                        {formCustomFields.map((field) => {
+                          const validationBadges = formatFlexiValidationSummary(
+                            field.fieldType,
+                            field.validationRules,
+                            field.options
+                          );
+                          return (
+                            <div
+                              key={field.id}
+                              style={{
+                                padding: '12px 16px',
+                                borderBottom: '1px solid var(--border, #e2e8f0)',
+                                display: 'grid',
+                                gridTemplateColumns: '2fr 1fr 1fr auto',
+                                gap: 12,
+                                alignItems: 'center',
+                                fontSize: 15,
+                                background: editingFieldId === field.id ? 'rgba(var(--primary-rgb, 10, 110, 209), 0.04)' : 'var(--surface-card, #fff)',
+                                color: 'var(--text-primary, #1e293b)'
+                              }}
+                            >
+                              <div style={{ fontWeight: 500, color: 'var(--text-primary, #1e293b)' }}>
+                                {field.label}
+                                <span style={{ display: 'block', fontSize: 12, color: 'var(--text-secondary, #64748b)' }}>Key: {field.fieldKey}</span>
+                                {(field.fieldType === 'dropdown' || field.fieldType === 'checkbox') && field.options && field.options.length > 0 && (
+                                  <div style={{ marginTop: 4, display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' }}>
+                                    <span style={{ fontSize: 11, color: 'var(--text-secondary, #64748b)', fontWeight: 600 }}>
+                                      {field.fieldType === 'checkbox' ? 'Checkboxes:' : 'Options:'}
                                     </span>
-                                  ))}
-                                </div>
-                              )}
+                                    {field.options.map((opt, optIdx) => (
+                                      <span
+                                        key={optIdx}
+                                        style={{
+                                          fontSize: 11,
+                                          background: 'rgba(var(--primary-rgb, 10, 110, 209), 0.08)',
+                                          border: '1px solid rgba(var(--primary-rgb, 10, 110, 209), 0.2)',
+                                          color: 'var(--primary-500, #0a6ed1)',
+                                          padding: '1px 6px',
+                                          borderRadius: 8,
+                                          fontWeight: 500,
+                                        }}
+                                      >
+                                        {opt}
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+                                {validationBadges.length > 0 && (
+                                  <div style={{ marginTop: 4, display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' }}>
+                                    {validationBadges.map((badge, bIdx) => (
+                                      <span
+                                        key={bIdx}
+                                        style={{
+                                          fontSize: 11,
+                                          background: 'var(--muted, #f1f5f9)',
+                                          border: '1px solid var(--border, #e2e8f0)',
+                                          color: 'var(--text-secondary, #475569)',
+                                          padding: '1px 7px',
+                                          borderRadius: 8,
+                                          fontWeight: 500,
+                                        }}
+                                      >
+                                        {badge}
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                              <div>
+                                <span className="settings-field-type" style={{
+                                  textTransform: 'capitalize',
+                                  padding: '3px 10px',
+                                  borderRadius: 12,
+                                  background: 'rgba(var(--primary-rgb, 10, 110, 209), 0.15)',
+                                  color: 'var(--primary-500, #0a6ed1)',
+                                  fontSize: 13,
+                                  fontWeight: 600,
+                                  display: 'inline-block'
+                                }}>
+                                  {field.fieldType}
+                                </span>
+                              </div>
+                              <div>
+                                <Button className={`settings-action settings-field-visibility ${field.isVisible ? 'is-active' : ''}`} variant="outline" size="sm"
+                                  type="button"
+                                  onClick={() => field.id && handleToggleFormFieldVisibility(field.id, field.isVisible)}
+                                >
+                                  {field.isVisible ? <><CheckCircle2 size={14}/>Active</> : <><EyeOff size={14}/>Hidden</>}
+                                </Button>
+                              </div>
+                              <div style={{ width: 96, textAlign: 'right', display: 'inline-flex', justifyContent: 'flex-end', gap: 4 }}>
+                                <Button
+                                  aria-label="Edit field"
+                                  variant="ghost"
+                                  size="icon-sm"
+                                  type="button"
+                                  className="settings-action"
+                                  onClick={() => handleEditFormField(field)}
+                                  title="Edit field & validations"
+                                >
+                                  <Edit3 size={14} />
+                                </Button>
+                                <Button aria-label="Delete field" variant="ghost" size="icon-sm"
+                                  type="button"
+                                  className="settings-action settings-icon--danger"
+                                  onClick={() => field.id && handleDeleteFormField(field.id)}
+                                  title="Delete field"
+                                >
+                                  <Trash2 size={14} />
+                                </Button>
+                              </div>
                             </div>
-                            <div>
-                              <span className="settings-field-type" style={{
-                                textTransform: 'capitalize',
-                                padding: '3px 10px',
-                                borderRadius: 12,
-                                background: 'rgba(var(--primary-rgb, 10, 110, 209), 0.15)',
-                                color: 'var(--primary-500, #0a6ed1)',
-                                fontSize: 13,
-                                fontWeight: 600,
-                                display: 'inline-block'
-                              }}>
-                                {field.fieldType}
-                              </span>
-                            </div>
-                            <div>
-                              <Button className={`settings-action settings-field-visibility ${field.isVisible ? 'is-active' : ''}`} variant="outline" size="sm"
-                                type="button"
-
-                                onClick={() => field.id && handleToggleFormFieldVisibility(field.id, field.isVisible)}
-                              >
-                                {field.isVisible ? <><CheckCircle2 size={14}/>Active</> : <><EyeOff size={14}/>Hidden</>}
-                              </Button>
-                            </div>
-                            <div style={{ width: 80, textAlign: 'right' }}>
-                              <Button aria-label="Delete field" variant="ghost" size="icon-sm"
-                                type="button"
-                                className="settings-action settings-icon--danger"
-                                onClick={() => field.id && handleDeleteFormField(field.id)}
-                                title="Delete field"
-                              >
-                                <Trash2 size={14} />
-                              </Button>
-                            </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     )}
                   </div>
@@ -6098,6 +6918,14 @@ export default function CompanySettingsPage() {
               )}
             </div>
           </div>
+
+          {/* ── LOV (List of Values) — Define New Values ── */}
+          <FormLovManager
+            lovs={lovs}
+            loading={lovsLoading}
+            onRefresh={fetchLovs}
+            onMessage={setPageMsg}
+          />
         </div>
       )}
 
@@ -6539,10 +7367,22 @@ export default function CompanySettingsPage() {
         <div className="cs-tab-panel">
 
           {/* ── Sub-Navigation Pill Bar ── */}
-          <DetailTabs id="settings-templates" label="Template category" activeTab={docContractSubTab} onChange={value=>setDocContractSubTab(value as 'contracts'|'doc-templates')} tabs={[
-            {id:'contracts', label:'Contract Templates', icon:FileText, count:contractTemplates.length},
-            {id:'doc-templates', label:'Document Templates', icon:FileSignature, count:documentTemplates.length},
-          ]}/>
+          <DetailTabs
+            id="settings-templates"
+            label="Template category"
+            activeTab={
+              docContractSubTab === 'contracts' && !hasFlag('documents_contracts.contract_templates') && hasFlag('documents_contracts.document_templates')
+                ? 'doc-templates'
+                : docContractSubTab === 'doc-templates' && !hasFlag('documents_contracts.document_templates') && hasFlag('documents_contracts.contract_templates')
+                ? 'contracts'
+                : docContractSubTab
+            }
+            onChange={value=>setDocContractSubTab(value as 'contracts'|'doc-templates')}
+            tabs={[
+              ...(hasFlag('documents_contracts.contract_templates') ? [{id:'contracts', label:'Contract Templates', icon:FileText, count:contractTemplates.length}] : []),
+              ...(hasFlag('documents_contracts.document_templates') ? [{id:'doc-templates', label:'Document Templates', icon:FileSignature, count:documentTemplates.length}] : []),
+            ]}
+          />
 
           {/* ── Sub-Tab 1: Contract Templates ── */}
           {docContractSubTab === 'contracts' && (
@@ -6637,7 +7477,7 @@ export default function CompanySettingsPage() {
                             <th style={{ width: 100, textAlign: 'center' }}>Actions</th>
                             <th>Template Name</th>
                             <th className="cs-dt-th--right" style={{ width: 140 }}>Status</th>
-                            <th className="cs-dt-th--right" style={{ width: 160 }}>Source Format</th>
+                            <th className="cs-dt-th--right" style={{ width: 240 }}>Source Format</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -6730,11 +7570,29 @@ export default function CompanySettingsPage() {
 
                                 <td className="cs-dt-table-cell cs-dt-td--right">
                                   {t.fileUrl ? (
-                                    <span className="cs-dt-source-badge cs-dt-source-badge--pdf">
-                                      <FileText size={13} /> {t.fileName || 'PDF/DOC'}
-                                    </span>
+                                    <a
+                                      href={resolveDocumentUrl(t.fileUrl)}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="cs-dt-source-badge cs-dt-source-badge--pdf cs-dt-source-link"
+                                      title={t.fileName || formatSourceFileName(t.fileName, t.fileUrl)}
+                                      onClick={(e) => e.stopPropagation()}
+                                    >
+                                      <FileText size={13} className="shrink-0" />
+                                      <span className="cs-dt-source-link__text">
+                                        {formatSourceFileName(t.fileName, t.fileUrl)}
+                                      </span>
+                                      <ExternalLink size={11} className="shrink-0" />
+                                    </a>
                                   ) : (
-                                    <span className="cs-dt-source-badge">HTML Editor</span>
+                                    <button
+                                      type="button"
+                                      className="cs-dt-source-badge cs-dt-source-link cs-dt-source-link--html"
+                                      onClick={() => handleSelectContractType(t.type)}
+                                      title="Open HTML Editor"
+                                    >
+                                      <span className="cs-dt-source-link__text">HTML Editor</span>
+                                    </button>
                                   )}
                                 </td>
                               </tr>
@@ -7605,7 +8463,7 @@ export default function CompanySettingsPage() {
                             <th>Template Name</th>
                             <th style={{ width: 100 }}>Type</th>
                             <th className="cs-dt-th--right" style={{ width: 140 }}>Status</th>
-                            <th className="cs-dt-th--right" style={{ width: 160 }}>Source Format</th>
+                            <th className="cs-dt-th--right" style={{ width: 240 }}>Source Format</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -8665,6 +9523,13 @@ export default function CompanySettingsPage() {
             </div>
           </div>
         </SettingsModal>
+      )}
+
+      {isSuperAdmin && (
+        <BranchSettingsPermissionsModal
+          isOpen={showBranchPermissionsModal}
+          onClose={() => setShowBranchPermissionsModal(false)}
+        />
       )}
 
     </div>

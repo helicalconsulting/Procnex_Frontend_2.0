@@ -15,6 +15,10 @@ export interface VendorOrderMock {
   paymentTerms: string;
   trackingId?: string;
   vendorFulfillmentAllowed?: 'DISPATCH_AND_INVOICE' | 'DISPATCH_ONLY' | 'INVOICE_ONLY';
+  hasInvoice?: boolean;
+  hasDispatch?: boolean;
+  invoicePending?: boolean;
+  dispatchPending?: boolean;
 }
 
 export interface VendorInvoiceMock {

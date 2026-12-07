@@ -25,6 +25,7 @@ import { getVendorPath } from '../../utils/tenantResolver';
 import { MessageStrip } from '../../components/shared/MessageStrip';
 import ActionSuccessModal, { type ActionSuccessModalData } from '../../components/shared/ActionSuccessModal';
 import ActionSendingOverlay from '../../components/shared/ActionSendingOverlay';
+import { DataEntryFlexiFields, validateDataEntryFlexiFields, type FlexiFieldEntry } from '../../components/shared/DataEntryFlexiFields';
 import { useCurrency, CurrencySelector } from '../../components/shared/CurrencyMaster';
 import { useBranding } from '../../context/BrandingContext';
 import { Button } from '../../components/ui/button';
@@ -48,7 +49,7 @@ interface LineItem {
   grnQty: number;
   invoicedQty: number | '';
   unitPrice: number | '';
-  taxPercent: number;
+  taxPercent: number | '';
 }
 
 const localDateValue = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
@@ -165,10 +166,11 @@ export default function VendorCreateInvoicePage() {
   }, [companyDefaultCurrency]);
   const [buyerName, setBuyerName] = useState<string>(() => (companyName && companyName !== 'Organization') ? companyName : '');
   const [notes, setNotes] = useState<string>('');
+  const [flexiFields, setFlexiFields] = useState<FlexiFieldEntry[]>([]);
 
   // Line items state
   const [lineItems, setLineItems] = useState<LineItem[]>([
-    { id: 1, itemCode: 'ITM-001', itemName: '', description: '', poQty: 0, grnQty: 0, invoicedQty: '', unitPrice: '', taxPercent: 18 },
+    { id: 1, itemCode: 'ITM-001', itemName: '', description: '', poQty: 0, grnQty: 0, invoicedQty: '', unitPrice: '', taxPercent: 0 },
   ]);
 
   // Attachments state
@@ -264,7 +266,7 @@ export default function VendorCreateInvoicePage() {
   useEffect(() => {
     if (!selectedPoId) {
       setLineItems([
-        { id: 1, itemCode: 'ITM-001', itemName: '', description: '', poQty: 0, grnQty: 0, invoicedQty: '', unitPrice: '', taxPercent: 18 },
+        { id: 1, itemCode: 'ITM-001', itemName: '', description: '', poQty: 0, grnQty: 0, invoicedQty: '', unitPrice: '', taxPercent: 0 },
       ]);
       setGrnOptions([]);
       setSelectedGrnId('');
@@ -277,23 +279,59 @@ export default function VendorCreateInvoicePage() {
     const targetPoId = selectedPO?.id || selectedPoId;
     const targetPoNum = selectedPO?.poNumber || selectedPoId;
 
-    if (selectedPO?.items && selectedPO.items.length > 0) {
+    const cleanItemName = (name: any, fallbackDesc?: any, fallbackIdx: number = 1): string => {
+      const s = String(name || '').trim();
+      if (!s || s === 'Direct PO Master' || s.includes('Direct PO Master') || s.startsWith('RFQ-DIRECT')) {
+        const descStr = String(fallbackDesc || '').trim();
+        if (descStr && !descStr.includes('Direct PO Master') && !descStr.startsWith('RFQ-DIRECT')) {
+          return descStr;
+        }
+        return `Item ${fallbackIdx}`;
+      }
+      return s;
+    };
+
+    let candidatePoItems = selectedPO?.items && selectedPO.items.length > 0 ? selectedPO.items : [];
+    if (
+      candidatePoItems.length === 0 ||
+      candidatePoItems.every((it: any) => {
+        const n = String(it.itemName || it.name || '');
+        return n.includes('Direct PO Master') || n.startsWith('RFQ-DIRECT');
+      })
+    ) {
+      try {
+        const cached = sessionStorage.getItem(`po_items_${targetPoNum}`) || sessionStorage.getItem(`po_items_${targetPoId}`);
+        if (cached) {
+          const parsed = JSON.parse(cached);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            candidatePoItems = parsed;
+          }
+        }
+      } catch {}
+    }
+
+    if (candidatePoItems && candidatePoItems.length > 0) {
       setLineItems(
-        selectedPO.items.map((item: any, idx: number) => ({
-          id: `item_${idx}_${Date.now()}`,
-          itemCode: item.itemCode || `ITM-00${idx + 1}`,
-          itemName: item.itemName || item.name || 'Line Item',
-          description: item.description || '',
-          poQty: Number(item.quantity || 1),
-          grnQty: Number(item.quantity || 1),
-          invoicedQty: Number(item.quantity || 1),
-          unitPrice: Number(item.unitPrice || 0),
-          taxPercent: 18,
-        }))
+        candidatePoItems.map((item: any, idx: number) => {
+          const finalItemName = cleanItemName(item.itemName || item.name, item.description, idx + 1);
+          const rawDesc = String(item.description || '').trim();
+          const finalDesc = rawDesc && rawDesc !== finalItemName && !rawDesc.includes('Direct PO Master') ? rawDesc : '';
+          return {
+            id: `item_${idx}_${Date.now()}`,
+            itemCode: item.itemCode || `ITM-00${idx + 1}`,
+            itemName: finalItemName,
+            description: finalDesc,
+            poQty: Number(item.quantity || 1),
+            grnQty: Number(item.quantity || 1),
+            invoicedQty: Number(item.quantity || 1),
+            unitPrice: Number(item.unitPrice || 0),
+            taxPercent: typeof item.taxPercent === 'number' ? item.taxPercent : (typeof item.taxRate === 'number' ? item.taxRate : 0),
+          };
+        })
       );
     } else {
       setLineItems([
-        { id: 1, itemCode: 'ITM-001', itemName: '', description: '', poQty: 0, grnQty: 0, invoicedQty: '', unitPrice: '', taxPercent: 18 },
+        { id: 1, itemCode: 'ITM-001', itemName: '', description: '', poQty: 0, grnQty: 0, invoicedQty: '', unitPrice: '', taxPercent: 0 },
       ]);
     }
 
@@ -324,6 +362,40 @@ export default function VendorCreateInvoicePage() {
 
   // Update line items when GRN selection changes
   useEffect(() => {
+    const cleanItemName = (name: any, fallbackDesc?: any, fallbackIdx: number = 1): string => {
+      const s = String(name || '').trim();
+      if (!s || s === 'Direct PO Master' || s.includes('Direct PO Master') || s.startsWith('RFQ-DIRECT')) {
+        const descStr = String(fallbackDesc || '').trim();
+        if (descStr && !descStr.includes('Direct PO Master') && !descStr.startsWith('RFQ-DIRECT')) {
+          return descStr;
+        }
+        return `Item ${fallbackIdx}`;
+      }
+      return s;
+    };
+
+    const targetPoId = selectedPO?.id || selectedPoId;
+    const targetPoNum = selectedPO?.poNumber || selectedPoId;
+
+    let candidatePoItems = selectedPO?.items && selectedPO.items.length > 0 ? selectedPO.items : [];
+    if (
+      candidatePoItems.length === 0 ||
+      candidatePoItems.every((it: any) => {
+        const n = String(it.itemName || it.name || '');
+        return n.includes('Direct PO Master') || n.startsWith('RFQ-DIRECT');
+      })
+    ) {
+      try {
+        const cached = sessionStorage.getItem(`po_items_${targetPoNum}`) || sessionStorage.getItem(`po_items_${targetPoId}`);
+        if (cached) {
+          const parsed = JSON.parse(cached);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            candidatePoItems = parsed;
+          }
+        }
+      } catch {}
+    }
+
     if (selectedGrnId && grnOptions.length > 0) {
       const foundGRN = grnOptions.find(
         (g) => String(g.id) === String(selectedGrnId) || String(g.grnNumber) === String(selectedGrnId)
@@ -332,43 +404,58 @@ export default function VendorCreateInvoicePage() {
       if (foundGRN && foundGRN.items && foundGRN.items.length > 0) {
         const updatedLineItems = foundGRN.items.map((gi: any, idx: number) => {
           const poMatch =
-            selectedPO?.items?.[idx] ||
-            selectedPO?.items?.find((pi: any) => (pi.itemName || pi.name) === gi.itemName);
+            candidatePoItems?.[idx] ||
+            candidatePoItems?.find((pi: any) => (pi.itemName || pi.name) === gi.itemName);
           const poQty = Number(gi.orderedQty || poMatch?.quantity || 1);
           const grnQty = Number(gi.receivedQty ?? gi.acceptedQty ?? 1);
           const unitPrice = Number(poMatch?.unitPrice || gi.unitPrice || 0);
 
+          const finalItemName = cleanItemName(
+            gi.itemName || poMatch?.itemName || poMatch?.name,
+            gi.remarks || poMatch?.description,
+            idx + 1
+          );
+          const rawDesc = String(gi.remarks || poMatch?.description || '').trim();
+          const finalDesc = rawDesc && rawDesc !== finalItemName && !rawDesc.includes('Direct PO Master') ? rawDesc : '';
+
           return {
             id: gi.id || `grn_item_${idx}_${Date.now()}`,
             itemCode: gi.itemCode || poMatch?.itemCode || `ITM-00${idx + 1}`,
-            itemName: gi.itemName || poMatch?.itemName || poMatch?.name || 'Line Item',
-            description: gi.remarks || poMatch?.description || '',
+            itemName: finalItemName,
+            description: finalDesc,
             poQty: poQty,
             grnQty: grnQty,
             invoicedQty: grnQty,
             unitPrice: unitPrice,
-            taxPercent: 18,
+            taxPercent: typeof gi.taxPercent === 'number'
+              ? gi.taxPercent
+              : (typeof poMatch?.taxPercent === 'number' ? poMatch.taxPercent : (typeof poMatch?.taxRate === 'number' ? poMatch.taxRate : 0)),
           };
         });
 
         setLineItems(updatedLineItems);
       }
-    } else if (!selectedGrnId && selectedPO?.items && selectedPO.items.length > 0) {
+    } else if (!selectedGrnId && candidatePoItems && candidatePoItems.length > 0) {
       setLineItems(
-        selectedPO.items.map((item: any, idx: number) => ({
-          id: `item_${idx}_${Date.now()}`,
-          itemCode: item.itemCode || `ITM-00${idx + 1}`,
-          itemName: item.itemName || item.name || 'Line Item',
-          description: item.description || '',
-          poQty: Number(item.quantity || 1),
-          grnQty: Number(item.quantity || 1),
-          invoicedQty: Number(item.quantity || 1),
-          unitPrice: Number(item.unitPrice || 0),
-          taxPercent: 18,
-        }))
+        candidatePoItems.map((item: any, idx: number) => {
+          const finalItemName = cleanItemName(item.itemName || item.name, item.description, idx + 1);
+          const rawDesc = String(item.description || '').trim();
+          const finalDesc = rawDesc && rawDesc !== finalItemName && !rawDesc.includes('Direct PO Master') ? rawDesc : '';
+          return {
+            id: `item_${idx}_${Date.now()}`,
+            itemCode: item.itemCode || `ITM-00${idx + 1}`,
+            itemName: finalItemName,
+            description: finalDesc,
+            poQty: Number(item.quantity || 1),
+            grnQty: Number(item.quantity || 1),
+            invoicedQty: Number(item.quantity || 1),
+            unitPrice: Number(item.unitPrice || 0),
+            taxPercent: typeof item.taxPercent === 'number' ? item.taxPercent : (typeof item.taxRate === 'number' ? item.taxRate : 0),
+          };
+        })
       );
     }
-  }, [selectedGrnId, grnOptions, selectedPO]);
+  }, [selectedGrnId, grnOptions, selectedPO, selectedPoId]);
 
   // Populate Buyer/Client Name: from selected PO (buyerCompany / buyerName / clientName / buyer.name) or fallback to tenant Buyer companyName
   useEffect(() => {
@@ -441,7 +528,7 @@ export default function VendorCreateInvoicePage() {
       prev.map((item) => {
         const origPrice = Number(item.unitPrice) || 0;
         const convertedPrice = origPrice > 0
-          ? Math.round(convert(origPrice, prevCurrency, newCurrency) * 100) / 100
+          ? Math.round(convert(origPrice, prevCurrency, newCurrency, { documentType: 'PI' }) * 100) / 100
           : origPrice;
         return {
           ...item,
@@ -464,7 +551,7 @@ export default function VendorCreateInvoicePage() {
         grnQty: 0,
         invoicedQty: '',
         unitPrice: '',
-        taxPercent: 18,
+        taxPercent: 0,
       },
     ]);
     requestAnimationFrame(() => document.getElementById(`invoice-item-${itemId}`)?.focus());
@@ -505,7 +592,7 @@ export default function VendorCreateInvoicePage() {
       const qty = typeof item.invoicedQty === 'number' ? item.invoicedQty : 0;
       const price = typeof item.unitPrice === 'number' ? item.unitPrice : 0;
       const lineSubtotal = qty * price;
-      const lineTax = lineSubtotal * ((item.taxPercent || 0) / 100);
+      const lineTax = lineSubtotal * ((Number(item.taxPercent) || 0) / 100);
 
       subtotal += lineSubtotal;
       totalTax += lineTax;
@@ -532,6 +619,11 @@ export default function VendorCreateInvoicePage() {
     }
     if (isDispatchOnly) {
       setErrorMsg('This Purchase Order is configured for Dispatch Note Only. Direct invoicing is restricted. Please create a Dispatch Note instead.');
+      return false;
+    }
+    const flexiErr = validateDataEntryFlexiFields(flexiFields);
+    if (flexiErr) {
+      setErrorMsg(flexiErr);
       return false;
     }
     return true;
@@ -566,6 +658,7 @@ export default function VendorCreateInvoicePage() {
         attachments,
         lineItems,
         items: lineItems,
+        flexiFields: flexiFields.length > 0 ? flexiFields : undefined,
         isDraft,
         isVendorSubmission: true,
       };
@@ -895,7 +988,7 @@ export default function VendorCreateInvoicePage() {
               <colgroup><col style={{ width: '36%' }} /><col style={{ width: '15%' }} /><col style={{ width: '17%' }} /><col style={{ width: '11%' }} /><col style={{ width: '16%' }} /><col style={{ width: '5%' }} /></colgroup>
               <thead className="border-b border-border/70 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                 <tr>
-                  <th scope="col" className="px-4 py-3">Item / Description *</th>
+                  <th scope="col" className="px-4 py-3">Item *</th>
                   <th scope="col" className="px-4 py-3 text-right">Invoiced Qty *</th>
                   <th scope="col" className="px-4 py-3 text-right">Unit Price ({currency})</th>
                   <th scope="col" className="px-4 py-3 text-right">Tax %</th>
@@ -907,13 +1000,13 @@ export default function VendorCreateInvoicePage() {
                 {lineItems.map((item, index) => {
                   const qty = typeof item.invoicedQty === 'number' ? item.invoicedQty : 0;
                   const price = typeof item.unitPrice === 'number' ? item.unitPrice : 0;
-                  const lineTotal = qty * price * (1 + (item.taxPercent || 0) / 100);
+                  const lineTotal = qty * price * (1 + (Number(item.taxPercent) || 0) / 100);
                   return (
                     <tr key={item.id}>
                       <td className="px-4 py-4 align-top">
                         <div className="flex items-center gap-2">
                           <span className="text-xs tabular-nums text-muted-foreground" aria-hidden="true">{index + 1}.</span>
-                          <Input id={`invoice-item-${item.id}`} type="text" className="h-9 rounded-lg" aria-label={`Item description, line ${index + 1}`} placeholder="Item description..." value={item.itemName} onChange={e => handleUpdateLineItem(item.id, 'itemName', e.target.value)} />
+                          <Input id={`invoice-item-${item.id}`} type="text" className="h-9 rounded-lg" aria-label={`Item name, line ${index + 1}`} placeholder="Item name..." value={item.itemName} onChange={e => handleUpdateLineItem(item.id, 'itemName', e.target.value)} />
                         </div>
                         <div className="invoice-line-reference mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
                           {item.poQty > 0 ? <>
@@ -921,7 +1014,7 @@ export default function VendorCreateInvoicePage() {
                             <span>Received: <strong className="font-semibold text-foreground">{selectedGrnId ? item.grnQty : 'No GRN linked'}</strong></span>
                           </> : <span>{selectedPoId ? 'Additional invoice line' : 'Select a purchase order to load reference quantities'}</span>}
                         </div>
-                        {item.description && <p className="mt-1 text-xs text-muted-foreground break-words">{item.description}</p>}
+                        {item.description && !item.description.includes('Direct PO Master') && <p className="mt-1 text-xs text-muted-foreground break-words">{item.description}</p>}
                       </td>
                       <td className="px-4 py-4 align-top">
                         <Input type="number" min="0" step="any" className="h-9 rounded-lg text-right font-semibold tabular-nums" aria-label={`Invoiced quantity, line ${index + 1}`} placeholder="0" value={item.invoicedQty} onChange={e => handleUpdateLineItem(item.id, 'invoicedQty', e.target.value === '' ? '' : Math.max(0, parseFloat(e.target.value) || 0))} />
@@ -930,7 +1023,7 @@ export default function VendorCreateInvoicePage() {
                         <Input type="number" min="0" step="0.01" className="h-9 rounded-lg text-right tabular-nums" aria-label={`Unit price, line ${index + 1}`} placeholder="0.00" value={item.unitPrice} onChange={e => handleUpdateLineItem(item.id, 'unitPrice', e.target.value === '' ? '' : Math.max(0, parseFloat(e.target.value) || 0))} />
                       </td>
                       <td className="px-4 py-4 align-top">
-                        <Input type="number" min="0" max="100" step="0.01" className="h-9 rounded-lg text-right tabular-nums" aria-label={`Tax percentage, line ${index + 1}`} value={item.taxPercent} onChange={e => handleUpdateLineItem(item.id, 'taxPercent', Math.max(0, Math.min(100, parseFloat(e.target.value) || 0)))} />
+                        <Input type="number" min="0" max="100" step="0.01" className="h-9 rounded-lg text-right tabular-nums" aria-label={`Tax percentage, line ${index + 1}`} placeholder="0" value={item.taxPercent} onChange={e => handleUpdateLineItem(item.id, 'taxPercent', e.target.value === '' ? '' : Math.max(0, Math.min(100, parseFloat(e.target.value) || 0)))} />
                       </td>
                       <td className="px-4 py-4 text-right align-top"><div className="flex h-9 items-center justify-end font-semibold tabular-nums whitespace-nowrap">{formatAmount(lineTotal, currency)}</div></td>
                       <td className="px-2 py-4 align-top">
@@ -1010,6 +1103,16 @@ export default function VendorCreateInvoicePage() {
                   )}
                 </div>
               </div>
+            </div>
+
+            <div className="pt-4">
+              <DataEntryFlexiFields
+                formKey="purchase_invoice"
+                formLabel="Purchase Invoice (PI)"
+                fields={flexiFields}
+                onChange={setFlexiFields}
+                compact
+              />
             </div>
           </Card>
 
@@ -1249,7 +1352,7 @@ export default function VendorCreateInvoicePage() {
               {lineItems.map((item, index) => {
                 const invQty = typeof item.invoicedQty === 'number' ? item.invoicedQty : 0;
                 const price = typeof item.unitPrice === 'number' ? item.unitPrice : 0;
-                const lineTotal = invQty * price * (1 + (item.taxPercent || 0) / 100);
+                const lineTotal = invQty * price * (1 + (Number(item.taxPercent) || 0) / 100);
 
                 return (
                   <tr key={item.id}>
@@ -1258,7 +1361,7 @@ export default function VendorCreateInvoicePage() {
                     <td className="po-doc__td--qty">{item.poQty}</td>
                     <td className="po-doc__td--qty">{invQty}</td>
                     <td className="po-doc__td--price">{formatAmount(price, currency)}</td>
-                    <td className="po-doc__td--tax">{item.taxPercent}%</td>
+                    <td className="po-doc__td--tax">{Number(item.taxPercent) || 0}%</td>
                     <td className="po-doc__td--disc">—</td>
                     <td className="po-doc__td--total">{formatAmount(lineTotal, currency)}</td>
                   </tr>

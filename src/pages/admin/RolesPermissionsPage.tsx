@@ -45,6 +45,7 @@ export default function RolesPermissionsPage() {
   const [showCreate, setShowCreate] = useState(false);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+  const [newRoleUserType, setNewRoleUserType] = useState<'P2P' | 'WORKFLOW'>('WORKFLOW');
   const [newPermissions, setNewPermissions] = useState(buildDefaultPermissions);
   const [createError, setCreateError] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<RoleData | null>(null);
@@ -52,6 +53,7 @@ export default function RolesPermissionsPage() {
   const [editingRoleId, setEditingRoleId] = useState<string | null>(null);
   const [editRoleName, setEditRoleName] = useState('');
   const [editRoleDescription, setEditRoleDescription] = useState('');
+  const [editRoleUserType, setEditRoleUserType] = useState<'P2P' | 'WORKFLOW'>('WORKFLOW');
   const [editRoleError, setEditRoleError] = useState('');
   const [showModules, setShowModules] = useState(false);
   const createTrigger = useRef<HTMLButtonElement>(null);
@@ -117,14 +119,19 @@ export default function RolesPermissionsPage() {
   }
   function openCreate() {
     if (!canManage || busy) return;
-    setName(''); setDescription(''); setNewPermissions(buildDefaultPermissions()); setCreateError(''); setShowCreate(true);
+    setName(''); setDescription(''); setNewRoleUserType('WORKFLOW'); setNewPermissions(buildDefaultPermissions()); setCreateError(''); setShowCreate(true);
   }
   async function createRole() {
     if (!canManage || !name.trim() || duplicateName || requestPending.current) return;
     requestPending.current = true;
     setBusy(true); setCreateError('');
     try {
-      const role = await adminService.createRole({ roleName: name.trim(), description: description.trim() || `Custom role: ${name.trim()}`, permissions: normalizePermissions(newPermissions) });
+      const role = await adminService.createRole({
+        roleName: name.trim(),
+        description: description.trim() || `Custom role: ${name.trim()}`,
+        userType: newRoleUserType,
+        permissions: normalizePermissions(newPermissions),
+      });
       await forceRefresh();
       setShowCreate(false); setSelectedId(role.id); setSearch(''); setFilter('all');
       setMessage({ type: 'success', text: `Role ${role.displayRoleName || role.roleName} created.` });
@@ -148,6 +155,7 @@ export default function RolesPermissionsPage() {
     setEditingRoleId(target.id);
     setEditRoleName(target.displayRoleName || target.roleName);
     setEditRoleDescription(target.description || '');
+    setEditRoleUserType(target.userType === 'P2P' ? 'P2P' : 'WORKFLOW');
     setEditRoleError('');
     setMessage(null);
   }
@@ -168,6 +176,7 @@ export default function RolesPermissionsPage() {
       const updated = await adminService.updateRole(selected.id, {
         roleName: editRoleName.trim(),
         description: editRoleDescription.trim(),
+        userType: editRoleUserType,
       });
       await forceRefresh();
       setEditingRoleId(null);
@@ -359,6 +368,20 @@ export default function RolesPermissionsPage() {
                             className="h-8 text-xs bg-background"
                           />
                         </div>
+                        <div className="min-w-[180px]">
+                          <label className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider block mb-1">
+                            User Category
+                          </label>
+                          <select
+                            value={editRoleUserType}
+                            disabled={busy}
+                            onChange={(e) => setEditRoleUserType(e.target.value === 'P2P' ? 'P2P' : 'WORKFLOW')}
+                            className="h-8 px-2.5 rounded-md border border-border bg-background text-xs text-foreground"
+                          >
+                            <option value="P2P">P2P User (Procurement)</option>
+                            <option value="WORKFLOW">Workflow Approval</option>
+                          </select>
+                        </div>
                       </div>
 
                       <div className="flex items-center gap-2 pt-0.5">
@@ -370,7 +393,8 @@ export default function RolesPermissionsPage() {
                             !editRoleName.trim() ||
                             isEditDuplicate ||
                             (editRoleName.trim() === (selected.displayRoleName || selected.roleName)?.trim() &&
-                              editRoleDescription.trim() === (selected.description || '').trim())
+                              editRoleDescription.trim() === (selected.description || '').trim() &&
+                              editRoleUserType === (selected.userType === 'P2P' ? 'P2P' : 'WORKFLOW'))
                           }
                           className="gap-1.5 h-8 px-3 shadow-xs"
                         >
@@ -424,6 +448,9 @@ export default function RolesPermissionsPage() {
                             System Role
                           </span>
                         )}
+                        <span className={`roles-badge ${selected.userType === 'P2P' ? 'bg-sky-500/10 text-sky-600 border-sky-500/20' : 'bg-violet-500/10 text-violet-600 border-violet-500/20'}`}>
+                          {selected.userType === 'P2P' ? 'P2P User' : 'Workflow Approval'}
+                        </span>
                         {draft && (
                           <span className="roles-badge roles-badge--editing">
                             <Edit3 size={12} />
@@ -599,7 +626,8 @@ export default function RolesPermissionsPage() {
         <div className="role-create-dialog__fields">
           {createError && <MessageStrip type="error">{createError}</MessageStrip>}
           <div className="role-create-dialog__field-grid"><div><label htmlFor="role-name" className="text-xs font-semibold">Role Name <span aria-hidden="true">*</span></label><Input ref={roleNameInput} id="role-name" required placeholder="e.g. Regional Procurement Officer" value={name} disabled={busy} aria-invalid={duplicateName} aria-describedby={duplicateName ? 'role-name-error' : undefined} onChange={e => setName(e.target.value)} />{duplicateName && <p id="role-name-error" className="roles-error text-xs">A role with this name already exists.</p>}</div>
-            <div><label htmlFor="role-description" className="text-xs font-semibold">Description</label><Input id="role-description" placeholder="Role responsibilities overview..." value={description} disabled={busy} onChange={e => setDescription(e.target.value)} /></div></div>
+            <div><label htmlFor="role-description" className="text-xs font-semibold">Description</label><Input id="role-description" placeholder="Role responsibilities overview..." value={description} disabled={busy} onChange={e => setDescription(e.target.value)} /></div>
+            <div><label htmlFor="role-user-type" className="text-xs font-semibold">User Category (Used In User Creation) <span aria-hidden="true">*</span></label><select id="role-user-type" value={newRoleUserType} disabled={busy} onChange={e => setNewRoleUserType(e.target.value === 'P2P' ? 'P2P' : 'WORKFLOW')} className="w-full h-9 px-3 rounded-lg border border-border bg-background text-sm text-foreground"><option value="P2P">P2P User (Procurement Section)</option><option value="WORKFLOW">Workflow Approval (Approvers &amp; Governance)</option></select></div></div>
         </div>
         <PermissionMatrix permissions={newPermissions} editable busy={busy} onChange={setNewPermissions} label="New role permissions" />
         <footer className="role-create-dialog__footer"><p className="text-xs text-muted-foreground" role="status">{permissionSelection(newPermissions).granted} of {permissionSelection(newPermissions).total} permissions granted{!permissionSelection(newPermissions).granted && <span>No module access until permissions are granted.</span>}</p><div className="roles-detail__actions"><Button variant="outline" onClick={() => setShowCreate(false)} disabled={busy}>Cancel</Button><Button onClick={createRole} disabled={busy || !canManage || !name.trim() || duplicateName}><Check size={14} />{busy ? 'Creating…' : 'Create Role'}</Button></div></footer>

@@ -6,8 +6,24 @@ import type { PurchaseOrder } from '../types';
 
 function normalizePO(po: any): any {
   const totalAmount = toNumber(po.totalAmount);
-  const rfqItems = po.rfq?.items || [];
-  const quoteItems = po.rfq?.selectedQuotation?.items || [];
+  const isDirectMasterRfq =
+    po.rfq?.title === 'Direct PO Master' ||
+    po.rfq?.title?.includes('Direct PO Master') ||
+    po.rfq?.rfqNumber?.startsWith('RFQ-DIRECT');
+  const rfqItems = !isDirectMasterRfq ? (po.rfq?.items || []) : [];
+  const quoteItems = !isDirectMasterRfq ? (po.rfq?.selectedQuotation?.items || []) : [];
+
+  const cleanItemName = (name: any, fallbackDesc?: any, fallbackIdx: number = 1): string => {
+    const s = String(name || '').trim();
+    if (!s || s === 'Direct PO Master' || s.includes('Direct PO Master') || s.startsWith('RFQ-DIRECT')) {
+      const descStr = String(fallbackDesc || '').trim();
+      if (descStr && !descStr.includes('Direct PO Master') && !descStr.startsWith('RFQ-DIRECT')) {
+        return descStr;
+      }
+      return `Line Item ${fallbackIdx}`;
+    }
+    return s;
+  };
 
   let items: any[] = [];
   if (rfqItems.length > 0) {
@@ -18,9 +34,9 @@ function normalizePO(po: any): any {
       if (!price && totalAmount > 0) {
         price = Number((totalAmount / rfqItems.length / qty).toFixed(2));
       }
-      const name = item.itemName || item.name || item.description || `Line Item ${idx + 1}`;
+      const name = cleanItemName(item.itemName || item.name, item.description || item.desc, idx + 1);
       const desc = item.description || item.desc || '';
-      const displayDesc = desc && desc !== name ? `${name} - ${desc}` : name;
+      const displayDesc = desc && desc !== name && !desc.includes('Direct PO Master') ? `${name} - ${desc}` : name;
       return {
         id: item.id || `po_item_${idx}`,
         itemNo: idx + 1,
@@ -38,14 +54,15 @@ function normalizePO(po: any): any {
     items = po.items.map((item: any, idx: number) => {
       const qty = Math.max(1, Number(item.quantity || item.orderedQty || 1));
       const price = Number(item.unitPrice || 0);
-      const name = item.itemName || item.name || item.description || `Line Item ${idx + 1}`;
+      const name = cleanItemName(item.itemName || item.name, item.description || item.desc, idx + 1);
       const desc = item.description || item.desc || name;
+      const displayDesc = desc && !desc.includes('Direct PO Master') ? desc : name;
       return {
         id: item.id || `po_item_${idx}`,
         itemNo: idx + 1,
         itemCode: item.itemCode || `ITM-${String(idx + 1).padStart(3, '0')}`,
         itemName: name,
-        description: desc,
+        description: displayDesc,
         quantity: qty,
         unit: item.unit || 'pcs',
         unitPrice: price,
@@ -53,6 +70,35 @@ function normalizePO(po: any): any {
         total: Number(item.totalPrice || item.total || (price * qty)),
       };
     });
+  }
+
+  // Fallback to cached items from sessionStorage if items are empty or master dummy
+  if (items.length === 0 || items.every((it: any) => !it.itemName || it.itemName.includes('Direct PO Master'))) {
+    try {
+      if (typeof window !== 'undefined' && window.sessionStorage) {
+        const cached = window.sessionStorage.getItem(`po_items_${po.poNumber}`) || window.sessionStorage.getItem(`po_items_${po.id}`);
+        if (cached) {
+          const parsed = JSON.parse(cached);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            items = parsed.map((item: any, idx: number) => {
+              const name = cleanItemName(item.itemName || item.name, item.description, idx + 1);
+              return {
+                id: item.id || `po_item_${idx}`,
+                itemNo: item.itemNo || idx + 1,
+                itemCode: item.itemCode || `ITM-${String(idx + 1).padStart(3, '0')}`,
+                itemName: name,
+                description: item.description && !item.description.includes('Direct PO Master') ? item.description : name,
+                quantity: Math.max(1, Number(item.quantity || item.orderedQty || 1)),
+                unit: item.unit || 'pcs',
+                unitPrice: Number(item.unitPrice || 0),
+                totalPrice: Number(item.totalPrice || item.total || 0),
+                total: Number(item.totalPrice || item.total || 0),
+              };
+            });
+          }
+        }
+      }
+    } catch {}
   }
 
   const paymentTerms =

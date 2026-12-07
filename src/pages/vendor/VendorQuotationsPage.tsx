@@ -333,11 +333,11 @@ export default function VendorQuotationsPage() {
           </td>
         );
       case 'unitPrice': {
-        const convertedUP = convert(item.unitPrice, quot.currency || defCur, displayCurrency);
+        const convertedUP = convert(item.unitPrice, quot.currency || defCur, displayCurrency, { documentType: 'QUOTATION', documentId: quot.id });
         return <td key={key} className="p-3 tabular-nums text-foreground">{formatAmount(convertedUP, displayCurrency)}</td>;
       }
       case 'lineTotal': {
-        const convertedLT = convert(item.quantity * item.unitPrice, quot.currency || defCur, displayCurrency);
+        const convertedLT = convert(item.quantity * item.unitPrice, quot.currency || defCur, displayCurrency, { documentType: 'QUOTATION', documentId: quot.id });
         return (
           <td key={key} className="p-3 tabular-nums font-semibold text-foreground">
             {formatAmount(convertedLT, displayCurrency)}
@@ -519,7 +519,7 @@ export default function VendorQuotationsPage() {
                   <div className="flex flex-wrap items-center gap-3 shrink-0" onClick={(e) => e.stopPropagation()}>
                     <div className="text-right">
                       <div className="text-base font-bold text-foreground flex items-center gap-1.5 tabular-nums justify-end">
-                        {formatAmount(convert(quot.totalPrice, quot.currency || defCur, displayCurrency), displayCurrency)}
+                        {formatAmount(convert(quot.totalPrice, quot.currency || defCur, displayCurrency, { documentType: 'QUOTATION', documentId: quot.id }), displayCurrency)}
                         <CurrencyBadge currency={displayCurrency} size="sm" />
                       </div>
                       {quot.status === 'ACCEPTED' && !allSelected && selectedCount > 0 && (
@@ -629,7 +629,7 @@ export default function VendorQuotationsPage() {
                                   Quotation total:
                                 </td>
                                 <td className="p-3 text-foreground font-bold tabular-nums">
-                                  {formatAmount(convert(quot.totalPrice, quot.currency || defCur, displayCurrency), displayCurrency)}
+                                  {formatAmount(convert(quot.totalPrice, quot.currency || defCur, displayCurrency, { documentType: 'QUOTATION', documentId: quot.id }), displayCurrency)}
                                 </td>
                               </tr>
                             </tfoot>
@@ -1079,10 +1079,10 @@ function ViewVendorQuotationModal({
                                 </td>
                                 <td className="py-3 px-4 text-right text-foreground">{item.quantity}</td>
                                 <td className="py-3 px-4 text-right text-foreground">
-                                  {formatAmount(convert(item.unitPrice, q.currency || defCur, defCur), defCur)}
+                                  {formatAmount(convert(item.unitPrice, q.currency || defCur, defCur, { documentType: 'QUOTATION', documentId: q.id }), defCur)}
                                 </td>
                                 <td className="py-3 px-4 text-right font-semibold text-foreground">
-                                  {formatAmount(convert(lineTotal, q.currency || defCur, defCur), defCur)}
+                                  {formatAmount(convert(lineTotal, q.currency || defCur, defCur, { documentType: 'QUOTATION', documentId: q.id }), defCur)}
                                 </td>
                               </tr>
                             );
@@ -1098,7 +1098,8 @@ function ViewVendorQuotationModal({
                         Total: {formatAmount(convert(
                           q.totalPrice,
                           q.currency || defCur,
-                          defCur
+                          defCur,
+                          { documentType: 'QUOTATION', documentId: q.id }
                         ), defCur)}
                       </span>
                     </div>

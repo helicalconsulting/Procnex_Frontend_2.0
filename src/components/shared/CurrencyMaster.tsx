@@ -1,7 +1,13 @@
 import { useState, useEffect, useMemo, useCallback, useRef, createContext, useContext, type ReactNode } from 'react';
 import { Search, Banknote, ChevronDown, RefreshCw, Globe, Check } from 'lucide-react';
-import { API_BASE } from '../../api/client';
+import { API_BASE, authHeaders, invalidateApiCache } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
+import { sseClient } from '../../services/sseClient';
+import {
+  exchangeRateService,
+  type DocumentExchangeRateRecord,
+  type ExchangeRateMode,
+} from '../../services/exchangeRateService';
 import FloatingMenu from './FloatingMenu';
 import './CurrencyMaster.css';
 
@@ -19,6 +25,16 @@ export interface CurrencyRates {
   base: string;
   date: string;
   rates: Record<string, number>;
+  source?: string;
+  xeConfigured?: boolean;
+  xeError?: string | null;
+  mode?: ExchangeRateMode;
+  xeLastSyncedAt?: string | null;
+}
+
+export interface DocumentConversionContext {
+  documentType?: string;
+  documentId?: string;
 }
 
 const DEFAULT_CURRENCY = 'KES';
@@ -314,14 +330,27 @@ interface CurrencyContextValue {
   rates: CurrencyRates | null;
   loading: boolean;
   error: string | null;
-  convert: (amount: number, from: string, to: string) => number;
+  convert: (amount: number, from: string, to: string, docContext?: DocumentConversionContext) => number;
+  getExchangeRate: (from: string, to: string, docContext?: DocumentConversionContext) => {
+    rate: number;
+    source: 'manual' | 'xe.com' | 'live' | 'fallback';
+  };
   formatAmount: (amount: number, currency: string) => string;
   getSymbol: (code: string) => string;
-  refresh: () => void;
+  refresh: (forceRefresh?: boolean) => Promise<void>;
   /** Default currency for the current company (from CompanyProfile). Falls back to 'KES'. */
   companyDefaultCurrency: string;
   /** Update the company default currency in real-time (triggers re-render of all consumers). */
   setCompanyDefaultCurrency: (currency: string) => void;
+  /** Active exchange rate mode: AUTO (XE.com) or MANUAL (per-document overrides). */
+  exchangeRateMode: ExchangeRateMode;
+  setExchangeRateMode: (mode: ExchangeRateMode) => void;
+  rateSource: string | null;
+  xeConfigured: boolean;
+  xeError: string | null;
+  xeLastSyncedAt: string | null;
+  manualDocumentRates: DocumentExchangeRateRecord[];
+  refreshManualRates: () => Promise<void>;
 }
 
 const CurrencyContext = createContext<CurrencyContextValue | null>(null);
@@ -513,41 +542,49 @@ interface CurrencyProviderProps {
 }
 
 export function CurrencyProvider({ children }: CurrencyProviderProps) {
-  // Start with the comprehensive fallback list which includes KES, AED, etc.
-  const [currencies, setCurrencies] = useState<CurrencyInfo[]>(FALLBACK_CURRENCIES);
+  const [currencies] = useState<CurrencyInfo[]>(FALLBACK_CURRENCIES);
   const [rates, setRates] = useState<CurrencyRates | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [companyDefaultCurrency, setCompanyDefaultCurrencyState] = useState<string>(() => {
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('company_default_currency');
-      if (saved) return saved;
-    }
-    return DEFAULT_CURRENCY;
-  });
+  const [exchangeRateMode, setExchangeRateModeState] = useState<ExchangeRateMode>('AUTO');
+  const [rateSource, setRateSource] = useState<string | null>(null);
+  const [xeConfigured, setXeConfigured] = useState<boolean>(false);
+  const [xeError, setXeError] = useState<string | null>(null);
+  const [xeLastSyncedAt, setXeLastSyncedAt] = useState<string | null>(null);
+  const [manualDocumentRates, setManualDocumentRates] = useState<DocumentExchangeRateRecord[]>([]);
+  const [companyDefaultCurrency, setCompanyDefaultCurrencyState] = useState<string>(DEFAULT_CURRENCY);
+
+  const setExchangeRateMode = useCallback((mode: ExchangeRateMode) => {
+    setExchangeRateModeState(mode);
+  }, []);
 
   const setCompanyDefaultCurrency = useCallback((currency: string) => {
-    setCompanyDefaultCurrencyState(currency);
-    if (typeof window !== 'undefined' && currency) {
-      localStorage.setItem('company_default_currency', currency);
+    if (currency) {
+      setCompanyDefaultCurrencyState(currency);
     }
   }, []);
 
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const handleStorage = (e: StorageEvent) => {
-      if (e.key === 'company_default_currency' && e.newValue) {
-        setCompanyDefaultCurrencyState(e.newValue);
-      }
-    };
-    window.addEventListener('storage', handleStorage);
-    return () => window.removeEventListener('storage', handleStorage);
-  }, []);
-
-  // Fetch the company default currency from the backend.
-  // Works for BOTH admin and vendor users (backend resolves company via req.user or req.vendor).
-  // Re-fetches whenever the user logs in or switches accounts.
+  // Fetch the company default currency & manual rate overrides when authenticated
   const { user, isAuthenticated } = useAuth();
+
+  const refreshManualRates = useCallback(async () => {
+    if (!isAuthenticated) return;
+    try {
+      const data = await exchangeRateService.getSavedManualRates();
+      if (data?.mode === 'AUTO' || data?.mode === 'MANUAL') {
+        setExchangeRateMode(data.mode);
+      }
+      if (data?.defaultCurrency) {
+        setCompanyDefaultCurrency(data.defaultCurrency);
+      }
+      if (Array.isArray(data?.rates)) {
+        setManualDocumentRates(data.rates);
+      }
+    } catch {
+      // Non-blocking: keep existing state
+    }
+  }, [isAuthenticated, setExchangeRateMode, setCompanyDefaultCurrency]);
+
   useEffect(() => {
     if (!isAuthenticated) return;
     let cancelled = false;
@@ -562,49 +599,61 @@ export function CurrencyProvider({ children }: CurrencyProviderProps) {
         // Keep default if fetch fails
       }
     })();
+    refreshManualRates();
     return () => { cancelled = true; };
-  }, [user?.id, isAuthenticated, setCompanyDefaultCurrency]);
+  }, [user?.id, isAuthenticated, setCompanyDefaultCurrency, refreshManualRates]);
 
-/** Fetch with timeout using AbortController */
-const fetchWithTimeout = (url: string, timeoutMs = 5000): Promise<Response> => {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  return fetch(url, { signal: controller.signal }).finally(() => clearTimeout(timer));
-};
+  /** Fetch with timeout using AbortController */
+  const fetchWithTimeout = (url: string, init: RequestInit = {}, timeoutMs = 6000): Promise<Response> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    return fetch(url, { ...init, signal: controller.signal }).finally(() => clearTimeout(timer));
+  };
 
-/** Parse Frankfurter-style API response */
-const parseFrankfurterRates = (raw: any): { base: string; date: string; rates: Record<string, number> } | null => {
-  if (raw?.rates) {
-    return {
-      base: raw.base || raw.base_code || 'USD',
-      date: raw.date || raw.time_last_update_utc || new Date().toISOString(),
-      rates: raw.rates,
-    };
-  }
-  return null;
-};
+  /** Parse Frankfurter-style API response */
+  const parseFrankfurterRates = (raw: any): CurrencyRates | null => {
+    if (raw?.rates) {
+      return {
+        base: raw.base || raw.base_code || 'USD',
+        date: raw.date || raw.time_last_update_utc || new Date().toISOString(),
+        rates: raw.rates,
+      };
+    }
+    return null;
+  };
 
-const RATE_SOURCES = [
-  { url: BACKEND_RATES_URL, name: 'backend' },
-  { url: 'https://open.er-api.com/v6/latest/USD', name: 'open.er-api.com' },
-  { url: 'https://api.frankfurter.dev/v1/latest?base=USD', name: 'frankfurter.dev' },
-];
-
-  const fetchRates = useCallback(async () => {
+  const fetchRates = useCallback(async (forceRefresh = false) => {
     setLoading(true);
     setError(null);
 
-    // Try each rate source in order until one succeeds
+    const sources = [
+      { url: `${BACKEND_RATES_URL}${forceRefresh ? '?refresh=true' : ''}`, name: 'backend' },
+      { url: 'https://open.er-api.com/v6/latest/USD', name: 'open.er-api.com' },
+      { url: 'https://api.frankfurter.dev/v1/latest?base=USD', name: 'frankfurter.dev' },
+    ];
+
     let fetched = false;
-    for (const source of RATE_SOURCES) {
+    for (const source of sources) {
       try {
-        const res = await fetchWithTimeout(source.url);
+        const init: RequestInit =
+          source.name === 'backend'
+            ? { headers: authHeaders(undefined, '/exchange-rates'), cache: 'no-store' }
+            : {};
+        const res = await fetchWithTimeout(source.url, init);
         if (!res.ok) continue;
 
         if (source.name === 'backend') {
           const body = await res.json();
           if (body?.data) {
-            setRates(body.data);
+            const d = body.data as CurrencyRates;
+            setRates(d);
+            setRateSource(d.source || 'xe.com');
+            setXeConfigured(Boolean(d.xeConfigured));
+            setXeError(d.xeError || null);
+            setXeLastSyncedAt(d.xeLastSyncedAt || null);
+            if (d.mode === 'AUTO' || d.mode === 'MANUAL') {
+              setExchangeRateMode(d.mode);
+            }
             fetched = true;
             break;
           }
@@ -613,6 +662,7 @@ const RATE_SOURCES = [
           const parsed = parseFrankfurterRates(raw);
           if (parsed) {
             setRates(parsed);
+            setRateSource(source.name);
             fetched = true;
             break;
           }
@@ -624,18 +674,117 @@ const RATE_SOURCES = [
 
     if (!fetched) {
       setRates(null);
+      setRateSource('fallback');
       setError('Could not fetch live rates. Using defaults.');
     }
     setLoading(false);
-  }, []);
+  }, [setExchangeRateMode]);
 
   useEffect(() => {
     fetchRates();
   }, [fetchRates]);
 
+  // Real-time sync across all open Employee & Vendor sessions (tabs, browsers, devices)
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const unsubscribe = sseClient.on('currency_settings_updated', (raw) => {
+      const data = raw as { exchangeRateMode?: string; defaultCurrency?: string } | null;
+      if (data?.exchangeRateMode === 'AUTO' || data?.exchangeRateMode === 'MANUAL') {
+        setExchangeRateMode(data.exchangeRateMode);
+      }
+      if (data?.defaultCurrency) {
+        setCompanyDefaultCurrency(data.defaultCurrency);
+      }
+      invalidateApiCache('/exchange-rates');
+      invalidateApiCache('/company-settings');
+      void refreshManualRates();
+      void fetchRates(true);
+    });
+    return unsubscribe;
+  }, [isAuthenticated, setExchangeRateMode, setCompanyDefaultCurrency, refreshManualRates, fetchRates]);
+
+  const getExchangeRate = useCallback(
+    (
+      from: string,
+      to: string,
+      docContext?: DocumentConversionContext
+    ): { rate: number; source: 'manual' | 'xe.com' | 'live' | 'fallback' } => {
+      const f = (from || '').trim().toUpperCase();
+      const t = (to || '').trim().toUpperCase();
+      if (!f || !t || f === t) {
+        return { rate: 1, source: exchangeRateMode === 'MANUAL' ? 'manual' : 'xe.com' };
+      }
+
+      if (exchangeRateMode === 'MANUAL' && docContext?.documentType) {
+        const docType = docContext.documentType.trim().toUpperCase();
+        const typeRates = manualDocumentRates.filter((r) => r.documentType === docType && r.exchangeRate > 0);
+
+        // 1. Specific document override if documentId is provided
+        if (docContext.documentId) {
+          const docId = docContext.documentId.trim();
+          const exactDoc = typeRates.find((r) => r.documentId === docId);
+          if (exactDoc) {
+            const mFrom = exactDoc.fromCurrency.trim().toUpperCase();
+            const mTo = exactDoc.toCurrency.trim().toUpperCase();
+            if (mFrom === f && mTo === t) return { rate: exactDoc.exchangeRate, source: 'manual' };
+            if (mFrom === t && mTo === f) {
+              return { rate: Math.round((1 / exactDoc.exchangeRate) * 1000000) / 1000000, source: 'manual' };
+            }
+          }
+        }
+
+        // 2. Document-type-level manual rate (applies to ALL documents of this type)
+        for (const rec of typeRates) {
+          const mFrom = rec.fromCurrency.trim().toUpperCase();
+          const mTo = rec.toCurrency.trim().toUpperCase();
+          if (mFrom === f && mTo === t) return { rate: rec.exchangeRate, source: 'manual' };
+          if (mFrom === t && mTo === f) {
+            return { rate: Math.round((1 / rec.exchangeRate) * 1000000) / 1000000, source: 'manual' };
+          }
+        }
+
+        // 3. Cross-rate via common target currency (e.g. USD -> KES & EUR -> KES => USD -> EUR)
+        const toTarget = new Map<string, { target: string; rate: number }>();
+        for (const rec of typeRates) {
+          toTarget.set(rec.fromCurrency.trim().toUpperCase(), {
+            target: rec.toCurrency.trim().toUpperCase(),
+            rate: rec.exchangeRate,
+          });
+        }
+        const fromEntry = toTarget.get(f);
+        const toEntry = toTarget.get(t);
+        if (fromEntry && toEntry && fromEntry.target === toEntry.target && toEntry.rate > 0) {
+          return {
+            rate: Math.round((fromEntry.rate / toEntry.rate) * 1000000) / 1000000,
+            source: 'manual',
+          };
+        }
+      }
+
+      const fromUsdRate = getRateToUSD(f, rates);
+      const toUsdRate = getRateToUSD(t, rates);
+      if (fromUsdRate && toUsdRate) {
+        const rate = toUsdRate / fromUsdRate;
+        const src =
+          rateSource === 'xe.com'
+            ? 'xe.com'
+            : rates?.rates
+              ? 'live'
+              : 'fallback';
+        return { rate, source: src };
+      }
+      return { rate: 1, source: 'fallback' };
+    },
+    [exchangeRateMode, manualDocumentRates, rates, rateSource]
+  );
+
   const convert = useCallback(
-    (amount: number, from: string, to: string) => convertAmount(amount, from, to, rates),
-    [rates]
+    (amount: number, from: string, to: string, docContext?: DocumentConversionContext) => {
+      if (!amount || isNaN(amount) || from === to) return amount;
+      const { rate } = getExchangeRate(from, to, docContext);
+      return amount * rate;
+    },
+    [getExchangeRate]
   );
 
   const ctxValue = useMemo<CurrencyContextValue>(
@@ -645,13 +794,40 @@ const RATE_SOURCES = [
       loading,
       error,
       convert,
+      getExchangeRate,
       formatAmount: (amount, currency) => formatAmount(amount, currency || companyDefaultCurrency),
       getSymbol,
       refresh: fetchRates,
       companyDefaultCurrency,
       setCompanyDefaultCurrency,
+      exchangeRateMode,
+      setExchangeRateMode,
+      rateSource,
+      xeConfigured,
+      xeError,
+      xeLastSyncedAt,
+      manualDocumentRates,
+      refreshManualRates,
     }),
-    [currencies, rates, loading, error, convert, fetchRates, companyDefaultCurrency, setCompanyDefaultCurrency]
+    [
+      currencies,
+      rates,
+      loading,
+      error,
+      convert,
+      getExchangeRate,
+      fetchRates,
+      companyDefaultCurrency,
+      setCompanyDefaultCurrency,
+      exchangeRateMode,
+      setExchangeRateMode,
+      rateSource,
+      xeConfigured,
+      xeError,
+      xeLastSyncedAt,
+      manualDocumentRates,
+      refreshManualRates,
+    ]
   );
 
   return <CurrencyContext.Provider value={ctxValue}>{children}</CurrencyContext.Provider>;
@@ -780,7 +956,7 @@ export function CurrencySelector({
           <button
             type="button"
             className={`cur-selector__refresh ${loading ? 'cur-selector__refresh--spinning' : ''}`}
-            onClick={refresh}
+            onClick={() => refresh(true)}
             title="Refresh exchange rates"
             disabled={loading}
           >
@@ -1047,5 +1223,66 @@ export function CurrencyBadge({ currency, className = '', size = 'sm', style }: 
       {flag ? <span className="cur-badge__flag">{flag}</span> : <Banknote size={size === 'sm' ? 11 : 13} />}
       {info?.symbol || getSymbol(currency)} {currency}
     </span>
+  );
+}
+
+interface DocumentExchangeRateHintProps {
+  documentType: string;
+  documentId?: string | null;
+  currency: string;
+}
+
+export function DocumentExchangeRateHint({
+  documentType,
+  documentId,
+  currency,
+}: DocumentExchangeRateHintProps) {
+  const {
+    companyDefaultCurrency,
+    exchangeRateMode,
+    getExchangeRate,
+    manualDocumentRates,
+  } = useCurrency();
+
+  const from = (currency || companyDefaultCurrency || 'KES').toUpperCase();
+  const to = (companyDefaultCurrency || 'KES').toUpperCase();
+
+  const typeRates = manualDocumentRates.filter(
+    (r) => r.documentType === documentType.toUpperCase() && r.exchangeRate > 0
+  );
+  const manualEntry =
+    (documentId ? typeRates.find((r) => r.documentId === documentId) : undefined) ||
+    typeRates.find(
+      (r) =>
+        (r.fromCurrency.toUpperCase() === from && r.toCurrency.toUpperCase() === to) ||
+        (r.fromCurrency.toUpperCase() === to && r.toCurrency.toUpperCase() === from)
+    ) ||
+    typeRates[0];
+
+  if (exchangeRateMode === 'MANUAL') {
+    if (manualEntry) {
+      return (
+        <div style={{ fontSize: 11, color: '#b45309', marginTop: 4, fontWeight: 600 }}>
+          Manual Rate (Currency Master): 1 {manualEntry.fromCurrency} = {manualEntry.exchangeRate} {manualEntry.toCurrency}
+        </div>
+      );
+    }
+    return (
+      <div style={{ fontSize: 11, color: '#64748b', marginTop: 4 }}>
+        Manual FX Mode active — configure rate in Company Settings &gt; Currency Master
+      </div>
+    );
+  }
+
+  if (from === to) return null;
+  const { rate } = getExchangeRate(from, to, {
+    documentType,
+    documentId: documentId || undefined,
+  });
+
+  return (
+    <div style={{ fontSize: 11, color: '#0369a1', marginTop: 4, fontWeight: 500 }}>
+      Live Auto Rate: 1 {from} = {rate.toFixed(4)} {to}
+    </div>
   );
 }

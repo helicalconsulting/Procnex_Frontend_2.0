@@ -1,5 +1,6 @@
 import { USE_MOCK } from '../config/mock';
 import { apiRequest } from '../api/client';
+import type { FlexiFieldEntry } from '../components/shared/DataEntryFlexiFields';
 
 export interface GRNItemPayload {
   itemName: string;
@@ -23,6 +24,7 @@ export interface CreateGRNPayload {
   notes?: string;
   receivedDate?: string;
   items: GRNItemPayload[];
+  flexiFields?: FlexiFieldEntry[] | null;
 }
 
 export interface GRNItem {
@@ -52,6 +54,7 @@ export interface GoodsReceivedNote {
   vendorName?: string;
   notes?: string;
   status: string;
+  flexiFields?: FlexiFieldEntry[] | null;
   createdAt: string;
   items: GRNItem[];
   dispatchNote?: {

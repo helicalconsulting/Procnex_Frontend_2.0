@@ -357,6 +357,11 @@ export interface CompanyProfile {
   showBranchOnDocuments?: boolean;
   showApproverBranchOnDocs?: boolean;
   showBranchIdOnDocuments?: boolean;
+  exchangeRateMode?: 'AUTO' | 'MANUAL';
+  xeAccountId?: string | null;
+  xeApiKeyConfigured?: boolean;
+  xeApiKeyMasked?: string | null;
+  xeLastSyncedAt?: string | null;
 }
 
 export interface DnsRecord {
@@ -475,6 +480,9 @@ type UpdateCompanyProfilePayload = {
   invitationExpiryHours?: number;
   resubmissionDeadlineHours?: number;
   requireNdaMnda?: boolean;
+  exchangeRateMode?: 'AUTO' | 'MANUAL';
+  xeApiKey?: string | null;
+  xeAccountId?: string | null;
 } & UpdateBrandingPayload;
 
 async function mockUpdateCompanyProfile(payload: UpdateCompanyProfilePayload): Promise<CompanyProfile> {
@@ -965,6 +973,28 @@ async function apiUpdateMandatoryFields(payload: MandatoryFieldConfig): Promise<
 
 // ─── Form Field Configurations (Form Builder) ────────────────────
 
+export interface FlexiFieldValidationRules {
+  required?: boolean;
+  // alphabetical / alphanumeric / number
+  minLength?: number;
+  maxLength?: number;
+  // alphanumeric
+  allowSpaces?: boolean;
+  // number / numerical
+  allowDecimal?: boolean;
+  decimalPlaces?: number;
+  // date
+  dateRule?: 'any' | 'past' | 'future' | 'range';
+  minDate?: string;
+  maxDate?: string;
+  // checkbox
+  minSelections?: number;
+  maxSelections?: number;
+  // attachment
+  allowedFileTypes?: string[];
+  maxFileSizeMb?: number;
+}
+
 export interface FormFieldConfig {
   id?: string;
   companyCode?: string;
@@ -977,6 +1007,17 @@ export interface FormFieldConfig {
   isVisible: boolean;
   sortOrder: number;
   options?: string[];
+  validationRules?: FlexiFieldValidationRules | null;
+}
+
+export interface CompanyLov {
+  id: string;
+  companyCode?: string;
+  name: string;
+  values: string[];
+  isActive: boolean;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 const MOCK_FORM_FIELDS: Record<string, FormFieldConfig[]> = {};
@@ -1905,7 +1946,7 @@ export const companySettingsService = {
     const configs = data.configs || [];
     return configs.filter((f) => f.sectionKey === 'custom_fields' || f.fieldKey.startsWith('cf_'));
   },
-  createFormFieldConfig: async (payload: { formKey: string; fieldKey: string; label: string; fieldType: string; sectionKey?: string; sectionLabel?: string; sortOrder?: number; isVisible?: boolean; options?: string[] }) => {
+  createFormFieldConfig: async (payload: { formKey: string; fieldKey: string; label: string; fieldType: string; sectionKey?: string; sectionLabel?: string; sortOrder?: number; isVisible?: boolean; options?: string[]; validationRules?: FlexiFieldValidationRules | null }) => {
     const data = await apiRequest<FormFieldConfig>('/form-config/form-fields', {
       method: 'POST',
       body: JSON.stringify({
@@ -1927,6 +1968,26 @@ export const companySettingsService = {
   },
   deleteFormFieldConfig: async (id: string) => {
     await apiRequest(`/form-config/form-fields/${id}`, { method: 'DELETE' });
+  },
+  // List of Values (LOV)
+  listLovs: async (): Promise<CompanyLov[]> => {
+    const data = await apiRequest<{ lovs: CompanyLov[] }>('/form-config/lovs', { cacheTtlMs: 0 });
+    return data.lovs || [];
+  },
+  createLov: async (payload: { name: string; values: string[]; isActive?: boolean }): Promise<CompanyLov> => {
+    return apiRequest<CompanyLov>('/form-config/lovs', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+  updateLov: async (id: string, payload: { name?: string; values?: string[]; isActive?: boolean }): Promise<CompanyLov> => {
+    return apiRequest<CompanyLov>(`/form-config/lovs/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+  deleteLov: async (id: string): Promise<void> => {
+    await apiRequest(`/form-config/lovs/${id}`, { method: 'DELETE' });
   },
   // Document Templates (NDA / MNDA)
   listDocumentTemplates: USE_MOCK ? mockListDocumentTemplates : apiListDocumentTemplates,
@@ -1975,6 +2036,12 @@ export const companySettingsService = {
   updateBranch: apiUpdateBranch,
   deleteBranch: apiDeleteBranch,
   setDefaultBranch: apiSetDefaultBranch,
+  // Branch Settings Flags
+  getBranchSettingsFlagSchema: apiGetBranchSettingsFlagSchema,
+  getMyBranchSettingsFlags: apiGetMyBranchSettingsFlags,
+  getBranchSettingsFlags: apiGetBranchSettingsFlags,
+  updateBranchSettingsFlags: apiUpdateBranchSettingsFlags,
+  copyBranchSettingsFlags: apiCopyBranchSettingsFlags,
   // Custom Domain & Email Verification
   registerCustomDomain: apiRegisterCustomDomain,
   verifyCustomDomain: apiVerifyCustomDomain,
@@ -2123,7 +2190,9 @@ async function apiListBranches(includeInactive = false, companyCode?: string): P
   return data.branches || [];
 }
 
-async function apiCreateBranch(payload: Partial<Branch>): Promise<Branch> {
+async function apiCreateBranch(
+  payload: Partial<Branch> & { copySettingsFromBranchId?: string; settingsFlags?: Record<string, boolean> }
+): Promise<Branch> {
   return apiRequest<Branch>('/company-settings/branches', {
     method: 'POST',
     body: JSON.stringify(payload),
@@ -2145,5 +2214,56 @@ async function apiSetDefaultBranch(id: string): Promise<Branch> {
   return apiRequest<Branch>(`/company-settings/branches/${id}/set-default`, {
     method: 'PATCH',
   });
+}
+
+// ─── Branch Settings Flags API ────────────────────────────────────────────
+
+export interface BranchSettingsFlagsResponse {
+  branchId: string | null;
+  branchCode?: string;
+  branchName?: string;
+  flags: Record<string, boolean>;
+  copiedFromBranchId?: string | null;
+  flagsUpdatedAt?: string | null;
+  isSuperAdmin?: boolean;
+  isBranchAdmin?: boolean;
+}
+
+async function apiGetBranchSettingsFlagSchema(): Promise<{
+  defs: any[];
+  defaults: Record<string, boolean>;
+  recommended: Record<string, boolean>;
+}> {
+  return apiRequest('/company-settings/branch-flags/schema', { cacheTtlMs: 300000 });
+}
+
+async function apiGetMyBranchSettingsFlags(): Promise<BranchSettingsFlagsResponse> {
+  return apiRequest<BranchSettingsFlagsResponse>('/company-settings/branch-flags/my', {
+    cacheTtlMs: 15000,
+  });
+}
+
+async function apiGetBranchSettingsFlags(branchId: string): Promise<BranchSettingsFlagsResponse> {
+  return apiRequest<BranchSettingsFlagsResponse>(`/company-settings/branch-flags/${branchId}`);
+}
+
+async function apiUpdateBranchSettingsFlags(
+  branchId: string,
+  flags: Record<string, boolean>
+): Promise<BranchSettingsFlagsResponse> {
+  return apiRequest<BranchSettingsFlagsResponse>(`/company-settings/branch-flags/${branchId}`, {
+    method: 'PUT',
+    body: JSON.stringify({ flags }),
+  });
+}
+
+async function apiCopyBranchSettingsFlags(
+  targetBranchId: string,
+  sourceBranchId: string
+): Promise<BranchSettingsFlagsResponse> {
+  return apiRequest<BranchSettingsFlagsResponse>(
+    `/company-settings/branch-flags/${targetBranchId}/copy-from/${sourceBranchId}`,
+    { method: 'POST' }
+  );
 }
 

@@ -13,7 +13,7 @@
 .settings-workspace .cs-tab-panel { gap: 22px; animation: none; }
 .settings-workspace .cs-mandatory-section { margin-top: 0; }
 .settings-workspace .settings-general-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); align-items: start; }
-.settings-general-grid > .cs-section-card:has(.cs-time-limits-grid), .settings-general-grid > .cs-section-card:has(.cs-item-list), .settings-general-grid > .cs-section-card:has(.cs-empty), .settings-general-grid > .cs-section-card:has(.lucide-lock) { grid-column: 1 / -1; }
+.settings-general-grid > .cs-section-card:has(.cs-time-limits-grid), .settings-general-grid > .cs-section-card:has(.cs-item-list), .settings-general-grid > .cs-section-card:has(.cs-empty), .settings-general-grid > .cs-section-card:has(.lucide-lock), .settings-general-grid > .cs-section-card:has(.cew-root) { grid-column: 1 / -1; }
 .settings-general-save { grid-column: 1 / -1; position: sticky; top: 78px; z-index: 5; display: flex; align-items: center; gap: 10px; padding: 14px 18px; background: var(--card); border: 1px solid var(--primary); border-radius: 12px; }
 .settings-general-save > span { margin-right: auto; font-size: 13px; }
 .settings-workspace .cs-language-selector-grid { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }

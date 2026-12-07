@@ -1203,7 +1203,7 @@ function ViewQuotationModal({
                     </div>
                     <div className="quotation-overview-amount">
                       <span>Total price</span>
-                      <strong>{formatAmount(isConverting ? convert(selectedTotal, defCur, displayCur) : selectedTotal, displayCur)}</strong>
+                      <strong>{formatAmount(isConverting ? convert(selectedTotal, defCur, displayCur, { documentType: 'QUOTATION', documentId: q.id }) : selectedTotal, displayCur)}</strong>
                       <CurrencyBadge currency={displayCur} size="sm"/>
                       {isConverting && <small>Submitted: {formatAmount(selectedTotal, defCur)}</small>}
                     </div>
@@ -1278,7 +1278,7 @@ function ViewQuotationModal({
 
               {activeTab === 'paymentTerms' && (
                 <QuotationPaymentTerms terms={q.paymentTerms} milestones={q.paymentPlanSnapshot}
-                  totalPrice={isConverting ? convert(q.totalPriceNum, defCur, displayCur) : q.totalPriceNum}
+                  totalPrice={isConverting ? convert(q.totalPriceNum, defCur, displayCur, { documentType: 'QUOTATION', documentId: q.id }) : q.totalPriceNum}
                   currency={displayCur} formatAmount={formatAmount}/>
               )}
 
@@ -1496,13 +1496,13 @@ function ViewQuotationModal({
                               </span>
                               <span className="quot-view-modal__items-col--qty">{qty}</span>
                               <span className="quot-view-modal__items-col--price">
-                                <span>{formatAmount(isConverting ? convert(Number(item.unitPrice), defCur, displayCur) : Number(item.unitPrice), displayCur)}</span>
+                                <span>{formatAmount(isConverting ? convert(Number(item.unitPrice), defCur, displayCur, { documentType: 'QUOTATION', documentId: q.id }) : Number(item.unitPrice), displayCur)}</span>
                                 {isConverting && (
                                   <span className="quot-view-modal__items-original">{formatAmount(Number(item.unitPrice), defCur)}</span>
                                 )}
                               </span>
                               <span className="quot-view-modal__items-col--total">
-                                <span>{formatAmount(isConverting ? convert(Number(item.totalPrice), defCur, displayCur) : Number(item.totalPrice), displayCur)}</span>
+                                <span>{formatAmount(isConverting ? convert(Number(item.totalPrice), defCur, displayCur, { documentType: 'QUOTATION', documentId: q.id }) : Number(item.totalPrice), displayCur)}</span>
                                 {isConverting && (
                                   <span className="quot-view-modal__items-original">{formatAmount(Number(item.totalPrice), defCur)}</span>
                                 )}
@@ -1518,7 +1518,8 @@ function ViewQuotationModal({
                                 ? convert(
                                     items.filter((i: any) => selectedItems.has(i.id)).reduce((sum: number, i: any) => sum + Number(i.totalPrice), 0),
                                     defCur,
-                                    displayCur
+                                    displayCur,
+                                    { documentType: 'QUOTATION', documentId: q.id }
                                   )
                                 : items.filter((i: any) => selectedItems.has(i.id)).reduce((sum: number, i: any) => sum + Number(i.totalPrice), 0),
                               displayCur
@@ -3380,7 +3381,7 @@ export default function QuotationsPage() {
     if (!activeDisplayCurrency || activeDisplayCurrency === fromCurrency) {
       return { converted: amount, original: amount };
     }
-    const conv = convert(amount, fromCurrency, activeDisplayCurrency);
+    const conv = convert(amount, fromCurrency, activeDisplayCurrency, { documentType: 'QUOTATION' });
     return { converted: conv, original: amount };
   };
 

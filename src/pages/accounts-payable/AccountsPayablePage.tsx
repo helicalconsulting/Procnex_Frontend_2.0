@@ -18,6 +18,7 @@ import type { ColumnDef } from '../../hooks/columnPreferences';
 import PrintPurchaseInvoiceModal from '../../components/invoices/PrintPurchaseInvoiceModal';
 import InvoiceDocumentViewerModal from '../../components/invoices/InvoiceDocumentViewerModal';
 import { DigitalSignatureApprovalModal } from '../../components/shared/DigitalSignatureApprovalModal';
+import { FlexiFieldsReadOnlySection } from '../../components/shared/DataEntryFlexiFields';
 import ActionSuccessModal, { type ActionSuccessModalData } from '../../components/shared/ActionSuccessModal';
 import { signatureService } from '../../services/signatureService';
 import { isRoleMatching } from '../../utils/roleMatcher';
@@ -1950,6 +1951,8 @@ export default function AccountsPayablePage() {
                   <p className="mt-1.5 text-sm text-foreground">{detailInvoice.comments}</p>
                 </div>
               )}
+
+              <FlexiFieldsReadOnlySection fields={(detailInvoice as any).flexiFields} />
 
               {/* Attached Vendor Documents / Physical Invoice PDF */}
               {(() => {

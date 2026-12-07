@@ -1,13 +1,22 @@
-import { useState, useRef, useEffect, useCallback } from 'react';
+import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Bell, FileText, Check, ClipboardList } from 'lucide-react';
+import { Bell, Check } from 'lucide-react';
 import { notificationService } from '../../services/notificationService';
 import { sseClient } from '../../services/sseClient';
 import { USE_MOCK } from '../../config/mock';
 import type { NotificationRow } from '../../types/viewModels';
 import { getNotificationTargetUrl } from '../../lib/notificationRouter';
+import {
+  getNotificationBucketInfo,
+  formatTimeAgo,
+  type NotificationBucketInfo,
+} from '../../lib/notificationBuckets';
 import FloatingMenu from '../shared/FloatingMenu';
 import './VendorNotificationBell.css';
+
+interface EnrichedNotification extends NotificationRow {
+  bucket: NotificationBucketInfo;
+}
 
 export default function AdminNotificationBell() {
   const navigate = useNavigate();
@@ -50,7 +59,7 @@ export default function AdminNotificationBell() {
     // Initial load
     void load(false);
 
-    // Window focus refresh (SSE already delivers real-time instant updates)
+    // Window focus refresh
     const onFocus = () => void load(true);
     window.addEventListener('focus', onFocus);
 
@@ -111,15 +120,13 @@ export default function AdminNotificationBell() {
     void load(true);
   };
 
-  const openNotification = (n: NotificationRow) => {
-    // 1. Immediately close dropdown, update local count, and navigate with 0ms delay
+  const openNotification = (n: EnrichedNotification) => {
     setOpen(false);
     setNotifications((prev) => prev.filter((x) => x.id !== n.id));
     setUnreadCount((c) => Math.max(0, c - 1));
     const targetUrl = getNotificationTargetUrl(n.title, n.message, n.linkedRef);
     navigate(targetUrl);
 
-    // 2. Perform background async markRead & notify listeners
     void notificationService.markRead(n.id).catch(() => {});
     window.dispatchEvent(new CustomEvent('heliflow:notification-updated'));
   };
@@ -135,12 +142,13 @@ export default function AdminNotificationBell() {
     window.dispatchEvent(new CustomEvent('heliflow:notification-updated'));
   };
 
-  const iconFor = (n: NotificationRow) => {
-    if (n.type === 'RFQ' || n.title.toLowerCase().includes('quotation')) {
-      return <ClipboardList size={16} />;
-    }
-    return <FileText size={16} />;
-  };
+  // Enrich notifications with bucket categorization
+  const enrichedList: EnrichedNotification[] = useMemo(() => {
+    return notifications.map((n) => ({
+      ...n,
+      bucket: getNotificationBucketInfo(n.title, n.message, n.linkedRef),
+    }));
+  }, [notifications]);
 
   return (
     <div className="vnotif relative inline-flex items-center" ref={ref}>
@@ -171,7 +179,7 @@ export default function AdminNotificationBell() {
         anchorRef={triggerRef}
         className="vnotif__panel"
         options={{ placement: 'bottom-end', offset: 8, viewportPadding: 8 }}
-        width={360}
+        width={380}
         animation="slide"
       >
         <div className="vnotif__header">
@@ -182,26 +190,29 @@ export default function AdminNotificationBell() {
             </button>
           )}
         </div>
+
+        {/* Notification List (Clean Screenshot 2 Format) */}
         <div className="vnotif__list">
           {loading && notifications.length === 0 && <p className="vnotif__empty">Loading…</p>}
-          {!loading && notifications.length === 0 && (
+          {!loading && enrichedList.length === 0 && (
             <p className="vnotif__empty">No notifications yet.</p>
           )}
-          {notifications.slice(0, 20).map((n) => (
+          {enrichedList.slice(0, 25).map((n) => (
             <button
               key={n.id}
               type="button"
               className={`vnotif__item ${n.isRead ? '' : 'vnotif__item--unread'}`}
               onClick={() => openNotification(n)}
             >
-              <span className="vnotif__item-icon">{iconFor(n)}</span>
-              <span className="vnotif__item-body">
-                <span className="vnotif__item-title">{n.title}</span>
-                {n.message && <span className="vnotif__item-msg">{n.message}</span>}
-              </span>
+              <div className="vnotif__item-header">
+                <span className="vnotif__item-headline">{n.bucket.headline}</span>
+                <span className="vnotif__item-time">{formatTimeAgo(n.createdAt)}</span>
+              </div>
+              <p className="vnotif__item-subtitle">{n.bucket.subtitle}</p>
             </button>
           ))}
         </div>
+
         <button
           type="button"
           className="vnotif__footer-link"

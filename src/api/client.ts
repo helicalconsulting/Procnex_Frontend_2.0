@@ -124,7 +124,8 @@ function buildCacheKey(path: string, options: RequestInit): string {
     ? (localStorage.getItem('heliflow_vendor_token') || localStorage.getItem(TOKEN_KEY) || '')
     : (localStorage.getItem(TOKEN_KEY) || localStorage.getItem('heliflow_vendor_token') || '');
   const companyCode = getTenantCompanyCode() || '';
-  return [methodOf(options), path, token, companyCode, getClientInstanceId()].join('|');
+  const activeBranchId = typeof window !== 'undefined' ? (localStorage.getItem('heliflow_active_branch_id') || '') : '';
+  return [methodOf(options), path, token, companyCode, activeBranchId, getClientInstanceId()].join('|');
 }
 
 // FIX 3: Surgical bust — only invalidate GET entries for the mutated path.

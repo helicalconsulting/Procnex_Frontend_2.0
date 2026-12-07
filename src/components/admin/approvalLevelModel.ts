@@ -2,7 +2,11 @@ import type { ApprovalLevel } from '../../types';
 
 export type ApprovalSystem = 'rfq' | 'heliflow';
 export type MoveDirection = 'left' | 'right';
-export type ApprovalLevelData = Required<Pick<ApprovalLevel, 'id' | 'module' | 'levelNumber' | 'requiredRole' | 'timeLimitHours' | 'minValue' | 'maxValue' | 'currency'>>;
+export type ApprovalLevelData = Required<Pick<ApprovalLevel, 'id' | 'module' | 'levelNumber' | 'requiredRole' | 'timeLimitHours' | 'minValue' | 'maxValue' | 'currency'>> & {
+  branchId: string | null;
+  branchCode: string | null;
+  branchName: string | null;
+};
 
 export const APPROVAL_MODULES: { key: string; label: string; system: ApprovalSystem; aliases?: string[] }[] = [
   { key: 'RFQ', label: 'RFQ', system: 'rfq', aliases: ['RFQs', 'RFQ Approval', 'RFQ_APPROVAL', 'Request for Quotation'] },
@@ -20,7 +24,8 @@ export function normalizeApprovalModule(module: string) {
 }
 export function mapApprovalLevel(level: ApprovalLevel): ApprovalLevelData {
   return { ...level, module: normalizeApprovalModule(level.module), timeLimitHours: level.timeLimitHours ?? 24,
-    minValue: level.minValue ?? null, maxValue: level.maxValue ?? null, currency: level.currency ?? '' };
+    minValue: level.minValue ?? null, maxValue: level.maxValue ?? null, currency: level.currency ?? '',
+    branchId: level.branchId ?? null, branchCode: level.branchCode ?? null, branchName: level.branchName ?? null };
 }
 export function approvalModulesForSystem(system: ApprovalSystem, levels: ApprovalLevelData[]) {
   // Existing custom workflow modules must remain visible, even if not in the catalog.

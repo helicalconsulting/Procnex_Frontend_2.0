@@ -384,7 +384,7 @@ export default function ContractsPage() {
     pendingSignature: contracts.filter(r => ['PENDING_VENDOR_SIGNATURE', 'AWAITING_CUSTOMER_SIGNATURE', 'AWAITING_VENDOR_SIGNATURE'].includes(r.status)).length,
     totalValue: contracts.reduce((s, r) => {
       const fromCurr = r.currency || displayCurrency;
-      return s + (convert ? convert(r.contractValue, fromCurr, displayCurrency) : r.contractValue);
+      return s + (convert ? convert(r.contractValue, fromCurr, displayCurrency, { documentType: 'CONTRACT', documentId: r.id }) : r.contractValue);
     }, 0),
   }), [contracts, convert, displayCurrency]);
 

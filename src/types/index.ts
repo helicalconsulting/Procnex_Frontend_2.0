@@ -18,6 +18,7 @@ export interface User {
   branchId?: string | null;
   branchCode?: string | null;
   branchName?: string | null;
+  branchSettingsFlags?: Record<string, boolean>;
   isActive: boolean;
   isMobileAccessEnabled?: boolean;
   lastLoginAt?: string;
@@ -83,6 +84,7 @@ export interface RFQ {
   quotations?: Quotation[];
   rfqType?: 'RFQ' | 'TENDER';
   customFields?: RFQCustomField[];
+  flexiFields?: Array<{ fieldKey: string; label: string; fieldType: string; value: string; options?: string[]; attachment?: any }> | null;
   evaluationParameters?: RFQEvaluationParameter[];
   supplierScores?: RFQSupplierParameterScore[];
   // Bid Security
@@ -224,6 +226,7 @@ export interface PurchaseOrder {
   rfq?: RFQ;
   vendor?: Vendor;
   items?: PurchaseOrderItem[];
+  flexiFields?: Array<{ fieldKey: string; label: string; fieldType: string; value: string; options?: string[]; attachment?: any }> | null;
 }
 
 export interface PurchaseOrderItem {
@@ -372,6 +375,9 @@ export interface ApprovalLevel {
   module: string;
   levelNumber: number;
   requiredRole: string;
+  branchId?: string | null;
+  branchCode?: string | null;
+  branchName?: string | null;
   timeLimitHours?: number;
   minValue?: number | null;
   maxValue?: number | null;

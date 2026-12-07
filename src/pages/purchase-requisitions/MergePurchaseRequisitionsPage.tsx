@@ -327,7 +327,7 @@ export default function MergePurchaseRequisitionsPage() {
         const itemCurrency = (matched.currency || companyDefaultCurrency || 'AED').trim().toUpperCase();
         const basePrice = Number(matched.standardPrice);
         if (itemCurrency && targetCurrency && itemCurrency !== targetCurrency) {
-          const convertedVal = convert(basePrice, itemCurrency, targetCurrency);
+          const convertedVal = convert(basePrice, itemCurrency, targetCurrency, { documentType: 'PR' });
           unitPrice = Math.round(convertedVal * 100) / 100;
         } else {
           unitPrice = basePrice;

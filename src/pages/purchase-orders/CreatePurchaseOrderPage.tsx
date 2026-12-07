@@ -18,7 +18,7 @@ import CustomPaymentPlanModal from '../../components/vendor/CustomPaymentPlanMod
 import '../../components/vendor/vendor-rfq-workspace.css';
 import { apiRequest } from '../../api/client';
 import { downloadPurchaseOrderAsPdf } from '../../utils/pdfDownload';
-import { useCurrency, CurrencySelector } from '../../components/shared/CurrencyMaster';
+import { useCurrency, CurrencySelector, DocumentExchangeRateHint } from '../../components/shared/CurrencyMaster';
 import { useBranding } from '../../context/BrandingContext';
 import { MessageStrip } from '../../components/shared/MessageStrip';
 import { useAuth } from '../../context/AuthContext';
@@ -27,6 +27,7 @@ import PhoneInput from '../../components/shared/PhoneInput';
 import { COUNTRY_CODES } from '../../config/countryCodes';
 import InventoryItemCombobox from '../../components/shared/InventoryItemCombobox';
 import { consolidateLineItems } from '../../utils/consolidation';
+import { DataEntryFlexiFields, normalizeFlexiFieldList, validateDataEntryFlexiFields, type FlexiFieldEntry } from '../../components/shared/DataEntryFlexiFields';
 import './CreatePurchaseOrderPage.css';
 
 function detectCountryCode(fullPhone: string = '', fallback: string = '+91'): string {
@@ -416,7 +417,7 @@ export default function CreatePurchaseOrderPage() {
             const basePrice = Number(matched.standardPrice);
             let finalPrice = basePrice;
             if (itemCurr && poCurr && itemCurr !== poCurr) {
-              const convertedVal = convert(basePrice, itemCurr, poCurr);
+              const convertedVal = convert(basePrice, itemCurr, poCurr, { documentType: 'PO', documentId: editId || undefined });
               finalPrice = Math.round(convertedVal * 100) / 100;
             }
             return {
@@ -485,7 +486,7 @@ export default function CreatePurchaseOrderPage() {
               const itemCurr = (matched.currency || companyDefaultCurrency || 'AED').trim().toUpperCase();
               const basePrice = Number(matched.standardPrice);
               if (itemCurr && poCurr && itemCurr !== poCurr) {
-                const convertedVal = convert(basePrice, itemCurr, poCurr);
+                const convertedVal = convert(basePrice, itemCurr, poCurr, { documentType: 'PO', documentId: editId || undefined });
                 price = Math.round(convertedVal * 100) / 100;
               } else {
                 price = basePrice;
@@ -555,6 +556,7 @@ export default function CreatePurchaseOrderPage() {
   const [otherCharges, setOtherCharges] = useState(0);
   const [internalNotes, setInternalNotes] = useState('');
   const [specialInstructions, setSpecialInstructions] = useState('');
+  const [flexiFields, setFlexiFields] = useState<FlexiFieldEntry[]>([]);
   const [vendorFulfillmentAllowed, setVendorFulfillmentAllowed] = useState<'DISPATCH_AND_INVOICE' | 'DISPATCH_ONLY' | 'INVOICE_ONLY'>('DISPATCH_AND_INVOICE');
 
   // Actions state
@@ -958,6 +960,9 @@ export default function CreatePurchaseOrderPage() {
           if (existing.otherCharges !== undefined) setOtherCharges(existing.otherCharges);
           if (existing.internalNotes) setInternalNotes(existing.internalNotes);
           if (existing.specialInstructions) setSpecialInstructions(existing.specialInstructions);
+          if (Array.isArray((existing as any).flexiFields)) {
+            setFlexiFields(normalizeFlexiFieldList((existing as any).flexiFields));
+          }
 
           if (existing.shipToCompany) setShipToCompany(existing.shipToCompany);
           if (existing.shipToWarehouse) {
@@ -1165,7 +1170,7 @@ export default function CreatePurchaseOrderPage() {
           const itemCurrency = itm.currency || companyDefaultCurrency || 'AED';
           const poCurrency = currency || companyDefaultCurrency || 'USD';
           if (itemCurrency && poCurrency && itemCurrency.toUpperCase() !== poCurrency.toUpperCase()) {
-            const converted = convert(Number(itm.standardPrice), itemCurrency, poCurrency);
+            const converted = convert(Number(itm.standardPrice), itemCurrency, poCurrency, { documentType: 'PO', documentId: editId || undefined });
             updated.unitPrice = Math.round(converted * 100) / 100;
           } else {
             updated.unitPrice = itm.standardPrice;
@@ -1197,7 +1202,7 @@ export default function CreatePurchaseOrderPage() {
               const itemCurrency = matched.currency || companyDefaultCurrency || 'AED';
               const poCurrency = currency || companyDefaultCurrency || 'USD';
               if (itemCurrency && poCurrency && itemCurrency.toUpperCase() !== poCurrency.toUpperCase()) {
-                const converted = convert(Number(matched.standardPrice), itemCurrency, poCurrency);
+                const converted = convert(Number(matched.standardPrice), itemCurrency, poCurrency, { documentType: 'PO', documentId: editId || undefined });
                 updated.unitPrice = Math.round(converted * 100) / 100;
               } else {
                 updated.unitPrice = matched.standardPrice;
@@ -1218,7 +1223,7 @@ export default function CreatePurchaseOrderPage() {
               const itemCurrency = matched.currency || companyDefaultCurrency || 'AED';
               const poCurrency = currency || companyDefaultCurrency || 'USD';
               if (itemCurrency && poCurrency && itemCurrency.toUpperCase() !== poCurrency.toUpperCase()) {
-                const converted = convert(Number(matched.standardPrice), itemCurrency, poCurrency);
+                const converted = convert(Number(matched.standardPrice), itemCurrency, poCurrency, { documentType: 'PO', documentId: editId || undefined });
                 updated.unitPrice = Math.round(converted * 100) / 100;
               } else {
                 updated.unitPrice = matched.standardPrice;
@@ -1274,7 +1279,7 @@ export default function CreatePurchaseOrderPage() {
       prevItems.map((item) => {
         const origPrice = Number(item.unitPrice) || 0;
         const convertedPrice = origPrice > 0
-          ? Math.round(convert(origPrice, prevCurrency, newCurrency) * 100) / 100
+          ? Math.round(convert(origPrice, prevCurrency, newCurrency, { documentType: 'PO', documentId: editId || undefined }) * 100) / 100
           : origPrice;
         return {
           ...item,
@@ -1360,6 +1365,13 @@ export default function CreatePurchaseOrderPage() {
       setMsg({ text: 'Please enter a valid Receiving Contact Phone number (7 to 15 digits).', type: 'error' });
       return;
     }
+    if (targetStatus === 'Pending Approval') {
+      const flexiErr = validateDataEntryFlexiFields(flexiFields);
+      if (flexiErr) {
+        setMsg({ text: flexiErr, type: 'error' });
+        return;
+      }
+    }
 
     // ── Live Budget Availability Gatekeeper ──
     if (selectedBudgetLineId && targetStatus === 'Pending Approval') {
@@ -1421,6 +1433,7 @@ export default function CreatePurchaseOrderPage() {
         internalNotes,
         specialInstructions,
         vendorFulfillmentAllowed,
+        flexiFields: flexiFields.length > 0 ? flexiFields : undefined,
         items: items.map((i) => {
           const qty = Number(i.quantity) || 1;
           const price = Number(i.unitPrice) || 0;
@@ -2653,6 +2666,7 @@ export default function CreatePurchaseOrderPage() {
               <div className="cpo-field">
                 <label>CURRENCY</label>
                 <CurrencySelector value={currency} onChange={handleCurrencyChange} disabled={isReadOnly} />
+                <DocumentExchangeRateHint documentType="PO" documentId={editId} currency={currency} />
               </div>
               <div className="cpo-field rfq-payment-field" style={{ gridColumn: 'span 2' }}>
                 <label>PAYMENT TERMS & SCHEDULE</label>
@@ -2943,6 +2957,17 @@ export default function CreatePurchaseOrderPage() {
                 onChange={(e) => setSpecialInstructions(e.target.value)}
                 placeholder="Specific delivery notes, packaging instructions, etc."
                 disabled={isReadOnly}
+              />
+            </div>
+
+            <div style={{ marginTop: 16 }}>
+              <DataEntryFlexiFields
+                formKey="purchase_order"
+                formLabel="Purchase Order (PO)"
+                fields={flexiFields}
+                onChange={setFlexiFields}
+                disabled={isReadOnly}
+                compact
               />
             </div>
           </div>

@@ -43,6 +43,7 @@ export interface UpdateUserPayload {
 export interface CreateApprovalLevelPayload {
   module: string;
   requiredRole: string;
+  branchId?: string | null;
   levelNumber?: number;
   timeLimitHours?: number;
   minValue?: number | null;
@@ -52,6 +53,7 @@ export interface CreateApprovalLevelPayload {
 
 export interface UpdateApprovalLevelPayload {
   requiredRole?: string;
+  branchId?: string | null;
   levelNumber?: number;
   timeLimitHours?: number;
   minValue?: number | null;
@@ -273,6 +275,7 @@ export interface AdminRoleRecord {
   roleName: string;
   displayRoleName?: string;
   description?: string;
+  userType?: 'P2P' | 'WORKFLOW';
   isSystem?: boolean;
   userCount?: number;
   createdAt?: string;
@@ -282,12 +285,14 @@ export interface AdminRoleRecord {
 export interface CreateRolePayload {
   roleName: string;
   description?: string;
+  userType?: 'P2P' | 'WORKFLOW';
   permissions: RolePermissionPayload[];
 }
 
 export interface UpdateRolePayload {
   roleName?: string;
   description?: string;
+  userType?: 'P2P' | 'WORKFLOW';
 }
 
 /** Normalize API role (list/create/update) into a consistent shape */
@@ -297,6 +302,7 @@ export function normalizeAdminRole(raw: Partial<AdminRoleRecord> & { roleName: s
     roleName: raw.roleName,
     displayRoleName: raw.displayRoleName || raw.roleName,
     description: raw.description ?? '',
+    userType: String(raw.userType || 'WORKFLOW').toUpperCase() === 'P2P' ? 'P2P' : 'WORKFLOW',
     isSystem: Boolean(raw.isSystem),
     userCount: Number(raw.userCount ?? 0),
     createdAt: raw.createdAt,
@@ -328,6 +334,7 @@ async function mockCreateRole(payload: CreateRolePayload): Promise<AdminRoleReco
     id: String(Date.now()),
     roleName: payload.roleName,
     description: payload.description,
+    userType: payload.userType || 'WORKFLOW',
     isSystem: false,
     userCount: 0,
     permissions: payload.permissions,
@@ -373,6 +380,7 @@ async function mockUpdateRole(id: string, payload: UpdateRolePayload): Promise<A
     ...role,
     roleName: payload.roleName ?? role.roleName,
     description: payload.description ?? role.description,
+    userType: payload.userType ?? role.userType,
   });
 }
 
@@ -590,8 +598,15 @@ async function apiSaveUserWidgets(
   });
 }
 
+async function apiGetUserQuota(): Promise<{ companyActiveUsersCount: number; maxUsersAllowed: number }> {
+  return apiRequest<{ companyActiveUsersCount: number; maxUsersAllowed: number }>('/admin/users/quota');
+}
+
 export const adminService = {
   listUsers: USE_MOCK ? mockListUsers : apiListUsers,
+  getUserQuota: USE_MOCK
+    ? async () => ({ companyActiveUsersCount: 0, maxUsersAllowed: 50 })
+    : apiGetUserQuota,
   createUser: USE_MOCK ? mockCreateUser : apiCreateUser,
   updateUser: USE_MOCK ? mockUpdateUser : apiUpdateUser,
   deleteUser: USE_MOCK ? mockDeleteUser : apiDeleteUser,

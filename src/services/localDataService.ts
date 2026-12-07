@@ -6,6 +6,7 @@
  */
 import { USE_MOCK } from '../config/mock';
 import { apiRequest, warnNoBackend } from '../api/client';
+import type { FlexiFieldEntry } from '../components/shared/DataEntryFlexiFields';
 
 export interface Payment {
   id: number;
@@ -55,6 +56,7 @@ export interface Payment {
     dataUrl?: string;
     url?: string;
   }[];
+  flexiFields?: FlexiFieldEntry[] | null;
 }
 
 export interface SalesOrder {
@@ -333,6 +335,11 @@ export const localDataService = {
             grossAmount: gross,
             tdsAmount: p.tdsAmount ? Number(p.tdsAmount) : undefined,
             items: p.items || undefined,
+            flexiFields: Array.isArray(p.flexiFields) ? p.flexiFields : undefined,
+            branchId: p.branchId || p.branch?.id || undefined,
+            branchCode: p.branchCode || p.branch?.code || undefined,
+            branchName: p.branchName || p.branch?.name || undefined,
+            branch: p.branch || undefined,
           };
         }) as Payment[];
 
@@ -375,6 +382,7 @@ export const localDataService = {
       grossAmount: newPayment.grossAmount,
       tdsAmount: newPayment.tdsAmount,
       items: newPayment.items,
+      flexiFields: newPayment.flexiFields,
     };
   },
   deletePayment: async (payment: Payment): Promise<void> => {

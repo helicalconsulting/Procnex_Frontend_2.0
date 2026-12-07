@@ -24,6 +24,7 @@ export const BranchSwitcher: React.FC = () => {
   const [newCity, setNewCity] = useState('');
   const [newAddress, setNewAddress] = useState('');
   const [newIsDefault, setNewIsDefault] = useState(false);
+  const [copySettingsFromBranchId, setCopySettingsFromBranchId] = useState('');
   const [createLoading, setCreateLoading] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
 
@@ -100,6 +101,7 @@ export const BranchSwitcher: React.FC = () => {
     setNewCity('');
     setNewAddress('');
     setNewIsDefault(branches.length === 0);
+    setCopySettingsFromBranchId('');
     setCreateError(null);
     setShowCreateModal(true);
   };
@@ -121,6 +123,7 @@ export const BranchSwitcher: React.FC = () => {
         city: newCity.trim() || null,
         address: newAddress.trim() || null,
         isDefault: newIsDefault,
+        ...(copySettingsFromBranchId ? { copySettingsFromBranchId } : {}),
       });
 
       setShowCreateModal(false);
@@ -152,8 +155,8 @@ export const BranchSwitcher: React.FC = () => {
     const branchLabel = userBranch ? `${userBranch.name} (${userBranch.code})` : 'Assigned Branch';
 
     return (
-      <div className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-300">
-        <MapPin size={13} className="text-primary-600 dark:text-primary-400 shrink-0" />
+      <div className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-muted/60 border border-border/80 text-xs font-medium text-muted-foreground">
+        <Building2 size={13} className="text-primary shrink-0" />
         <span className="truncate max-w-[130px]">{branchLabel}</span>
       </div>
     );
@@ -174,11 +177,12 @@ export const BranchSwitcher: React.FC = () => {
         <button
           type="button"
           onClick={() => setIsOpen(!isOpen)}
-          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold transition-all shadow-xs border border-transparent bg-blue-600 hover:bg-blue-700 text-white dark:bg-blue-600 dark:hover:bg-blue-700 dark:text-white"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all border border-border/80 bg-muted/60 hover:bg-muted text-foreground hover:text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.97]"
           title="Super Admin: Switch Active Branch"
         >
+          <Building2 size={13} className="text-primary shrink-0" />
           <span className="max-w-[140px] truncate">{currentLabel}</span>
-          <ChevronDown size={12} className={cn("transition-transform duration-200 opacity-90 text-white", isOpen && "rotate-180")} />
+          <ChevronDown size={12} className={cn("transition-transform duration-200 text-muted-foreground", isOpen && "rotate-180")} />
         </button>
 
         {isOpen && (
@@ -363,6 +367,26 @@ export const BranchSwitcher: React.FC = () => {
                   className="w-full px-3 py-2 rounded-xl bg-background border border-border focus:ring-2 focus:ring-primary/20 focus:border-primary outline-hidden resize-none text-xs"
                 />
               </div>
+
+              {branches.length > 0 && (
+                <div>
+                  <label className="block font-semibold mb-1">
+                    Copy Allowed Settings From Branch <span className="text-muted-foreground font-normal">(Optional)</span>
+                  </label>
+                  <select
+                    value={copySettingsFromBranchId}
+                    onChange={(e) => setCopySettingsFromBranchId(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl bg-background border border-border focus:ring-2 focus:ring-primary/20 focus:border-primary outline-hidden text-xs"
+                  >
+                    <option value="">Default (All flags OFF — configure later)</option>
+                    {branches.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name} ({b.code})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               <div className="flex items-center gap-2 pt-1">
                 <input

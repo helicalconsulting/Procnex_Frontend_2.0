@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Layers, Plus, X, Shield, FileText, ShoppingCart, ClipboardList, CheckSquare, Wallet, CreditCard, Info, Zap, GitBranch } from 'lucide-react';
 import { useServiceData } from '../../hooks/useServiceData';
 import { adminService, type AdminRoleRecord } from '../../services/adminService';
-import { companySettingsService, type Position } from '../../services/companySettingsService';
+import { companySettingsService, type Branch, type Position } from '../../services/companySettingsService';
 import { useAuth } from '../../context/AuthContext';
 import { MessageStrip } from '../../components/shared/MessageStrip';
 import { CardSkeleton } from '../../components/shared/Skeleton';
@@ -27,6 +27,7 @@ export default function ApprovalLevelsPage() {
     [] as ApprovalLevelData[], [], { cacheKey: 'approvalLevels:list' });
   const { data: positions } = useServiceData(() => companySettingsService.listPositions(), [] as Position[], [], { cacheKey: 'approvalLevels:positions' });
   const { data: roles } = useServiceData(() => adminService.listRoles(), [] as AdminRoleRecord[], [], { cacheKey: 'approvalLevels:dbRoles' });
+  const { data: branches } = useServiceData(() => companySettingsService.listBranches(), [] as Branch[], [], { cacheKey: 'approvalLevels:branches' });
   const roleOptions = useMemo(() => [...new Set(['Super Admin', ...roles.map(role => role.roleName), ...positions.filter(position => position.isActive).map(position => position.name)].filter(Boolean))].sort(), [positions, roles]);
 
   const [system, setSystem] = useState<ApprovalSystem>('heliflow');
@@ -44,7 +45,7 @@ export default function ApprovalLevelsPage() {
   const [deleteTarget, setDeleteTarget] = useState<ApprovalLevelData | null>(null);
   const [formError, setFormError] = useState('');
   const [deleteError, setDeleteError] = useState('');
-  const [form, setForm] = useState({ module: '', role: '', hours: '24', min: '', max: '', currency: companyDefaultCurrency });
+  const [form, setForm] = useState({ module: '', role: '', branchId: '', hours: '24', min: '', max: '', currency: companyDefaultCurrency });
   const returnFocus = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
@@ -63,7 +64,7 @@ export default function ApprovalLevelsPage() {
   const errors = approvalFormErrors(form);
   const nextLevel = editing?.levelNumber ?? nextApprovalLevel(levels, form.module);
   const moduleLabel = (key: string) => modules.find(module => module.key === key)?.label ?? key;
-  const formChanged = !editing || form.role !== editing.requiredRole || Number(form.hours) !== editing.timeLimitHours
+  const formChanged = !editing || form.role !== editing.requiredRole || (form.branchId || null) !== (editing.branchId || null) || Number(form.hours) !== editing.timeLimitHours
     || (form.min === '' ? null : Number(form.min)) !== editing.minValue
     || (form.max === '' ? null : Number(form.max)) !== editing.maxValue
     || form.currency !== (editing.currency || companyDefaultCurrency);
@@ -79,21 +80,21 @@ export default function ApprovalLevelsPage() {
     rememberFocus(); setEditing(null); setFormError('');
     const targetModule = presetModule || (moduleFilter === 'ALL' ? '' : moduleFilter);
     setIsModuleLocked(Boolean(presetModule || (moduleFilter !== 'ALL' && moduleFilter)));
-    setForm({ module: targetModule, role: '', hours: '24', min: '', max: '', currency: companyDefaultCurrency });
+    setForm({ module: targetModule, role: '', branchId: '', hours: '24', min: '', max: '', currency: companyDefaultCurrency });
     setShowForm(true);
   }
   function openEdit(level: ApprovalLevelData) {
     if (!canManage || requestPending.current) return;
     rememberFocus(); setEditing(level); setFormError('');
     setIsModuleLocked(true);
-    setForm({ module: level.module, role: level.requiredRole, hours: String(level.timeLimitHours), min: level.minValue === null ? '' : String(level.minValue), max: level.maxValue === null ? '' : String(level.maxValue), currency: level.currency || companyDefaultCurrency });
+    setForm({ module: level.module, role: level.requiredRole, branchId: level.branchId || '', hours: String(level.timeLimitHours), min: level.minValue === null ? '' : String(level.minValue), max: level.maxValue === null ? '' : String(level.maxValue), currency: level.currency || companyDefaultCurrency });
     setShowForm(true);
   }
   async function saveLevel() {
     if (!canManage || requestPending.current || Object.keys(errors).length || !formChanged || !modules.some(module => module.key === form.module)) return;
     requestPending.current = true; setSaving(true); setFormError('');
     try {
-      const payload = { requiredRole: form.role, timeLimitHours: Number(form.hours), minValue: form.min === '' ? null : Number(form.min), maxValue: form.max === '' ? null : Number(form.max), currency: form.currency };
+      const payload = { requiredRole: form.role, branchId: form.branchId || null, timeLimitHours: Number(form.hours), minValue: form.min === '' ? null : Number(form.min), maxValue: form.max === '' ? null : Number(form.max), currency: form.currency };
       const saved = mapApprovalLevel(editing
         ? await adminService.updateApprovalLevel(editing.id, payload)
         : await adminService.createApprovalLevel({ module: form.module, ...payload }));
@@ -197,6 +198,19 @@ export default function ApprovalLevelsPage() {
               </div>
             )}
             <div className="form-field"><label htmlFor="approval-role" className="text-xs font-semibold">Required Role <span aria-hidden="true">*</span></label><Select id="approval-role" ref={roleInput} required value={form.role} disabled={saving} onChange={event => setForm({ ...form, role: event.target.value })}><option value="">Select role</option>{editing && !roleOptions.includes(editing.requiredRole) && <option value={editing.requiredRole}>{editing.requiredRole} (current role)</option>}{roleOptions.map(role => <option key={role} value={role}>{role}</option>)}</Select></div>
+            <div className="form-field">
+              <label htmlFor="approval-branch" className="text-xs font-semibold">Branch</label>
+              <Select id="approval-branch" value={form.branchId} disabled={saving} onChange={event => setForm({ ...form, branchId: event.target.value })}>
+                <option value="">All branches (company-wide)</option>
+                {editing?.branchId && !branches.some(b => b.id === editing.branchId) && (
+                  <option value={editing.branchId}>{editing.branchName || editing.branchCode || editing.branchId}</option>
+                )}
+                {branches.filter(b => b.isActive !== false).map(branch => (
+                  <option key={branch.id} value={branch.id}>{branch.name}{branch.code ? ` (${branch.code})` : ''}</option>
+                ))}
+              </Select>
+              <p className="text-xs text-muted-foreground">Select which branch&apos;s user with this role approves this level.</p>
+            </div>
             <div className="form-field"><label htmlFor="approval-hours" className="text-xs font-semibold">Time Limit (Hours) <span aria-hidden="true">*</span></label><Input id="approval-hours" type="number" required min={1} max={168} step={1} value={form.hours} disabled={saving} aria-invalid={Boolean(errors.hours)} aria-describedby={errors.hours ? 'approval-hours-error' : undefined} onChange={event => setForm({ ...form, hours: event.target.value })} />
               <div className="approval-time-presets" aria-label="Time limit presets">{TIME_PRESETS.map(hours => <button type="button" key={hours} aria-pressed={Number(form.hours) === hours} disabled={saving} onClick={() => setForm({ ...form, hours: String(hours) })} className="text-xs">{hours}h</button>)}</div>
               {errors.hours && <p id="approval-hours-error" className="approval-form-error text-xs">{errors.hours}</p>}

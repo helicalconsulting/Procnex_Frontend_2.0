@@ -1,5 +1,6 @@
 import { USE_MOCK } from '../config/mock';
 import { apiRequest } from '../api/client';
+import type { FlexiFieldEntry } from '../components/shared/DataEntryFlexiFields';
 
 // ─── Types ──────────────────────────────────────────────────
 
@@ -93,6 +94,7 @@ export interface PurchaseRequisition {
   taxTotal: number;
   discountTotal: number;
   grandTotal: number;
+  flexiFields?: FlexiFieldEntry[] | null;
 
   // Meta
   createdAt?: string;

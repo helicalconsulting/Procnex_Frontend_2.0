@@ -29,6 +29,7 @@ import { companySettingsService, type ItemClass, type Unit } from '../../service
 import { useAuth } from '../../context/AuthContext';
 import PriorityBadge from '../../components/shared/PriorityBadge';
 import InventoryItemCombobox from '../../components/shared/InventoryItemCombobox';
+import { DataEntryFlexiFields, validateDataEntryFlexiFields, type FlexiFieldEntry } from '../../components/shared/DataEntryFlexiFields';
 
 interface RequisitionItemRow {
   itemName: string;
@@ -57,17 +58,6 @@ const DEFAULT_FALLBACK_UNITS = [
   { value: 'set', label: 'Set (set)' },
   { value: 'nos', label: 'Numbers (nos)' },
   { value: 'pair', label: 'Pair (pair)' },
-];
-const SUGGESTED_ITEM_CLASSES = [
-  'IT Hardware',
-  'Networking',
-  'Office Supplies',
-  'Electronics',
-  'Software / Licenses',
-  'Furniture',
-  'Facilities & Maintenance',
-  'Stationery',
-  'General',
 ];
 
 export default function CreatePurchaseRequisitionModal({
@@ -118,6 +108,7 @@ export default function CreatePurchaseRequisitionModal({
   const [vendorSuggestions, setVendorSuggestions] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [flexiFields, setFlexiFields] = useState<FlexiFieldEntry[]>([]);
 
   // Sync Item Classes & Units dynamically from Company Settings
   useEffect(() => {
@@ -297,20 +288,14 @@ export default function CreatePurchaseRequisitionModal({
     return options.length > 0 ? options : DEFAULT_FALLBACK_UNITS;
   }, [unitsList]);
 
-  // Combined Item Classes from Company Settings and defaults
+  // Item Classes from Company Settings
   const allItemClasses = useMemo(() => {
     const list: string[] = [];
     const seen = new Set<string>();
     (itemClassesList || []).forEach((c) => {
-      if (c.name?.trim() && !seen.has(c.name.trim().toLowerCase())) {
+      if (c.isActive !== false && c.name?.trim() && !seen.has(c.name.trim().toLowerCase())) {
         seen.add(c.name.trim().toLowerCase());
         list.push(c.name.trim());
-      }
-    });
-    SUGGESTED_ITEM_CLASSES.forEach((c) => {
-      if (!seen.has(c.toLowerCase())) {
-        seen.add(c.toLowerCase());
-        list.push(c);
       }
     });
     return list;
@@ -456,6 +441,11 @@ export default function CreatePurchaseRequisitionModal({
       setError('Please enter at least one item name.');
       return;
     }
+    const flexiErr = validateDataEntryFlexiFields(flexiFields);
+    if (flexiErr) {
+      setError(flexiErr);
+      return;
+    }
 
     setSubmitting(true);
     try {
@@ -477,12 +467,14 @@ export default function CreatePurchaseRequisitionModal({
           requestedBy: requesterName,
           department: effectiveDepartment,
         })),
+        flexiFields: flexiFields.length > 0 ? flexiFields : undefined,
       });
 
       // Reset
       setSubmittedToUserId('');
       setSubmittedToName('');
       setSubmittedToEmail('');
+      setFlexiFields([]);
 
       onSuccess(res.purchaseRequisition);
       onClose();
@@ -803,6 +795,14 @@ export default function CreatePurchaseRequisitionModal({
               onChange={(e) => setJustification(e.target.value)}
             />
           </div>
+
+          <DataEntryFlexiFields
+            formKey="purchase_requisition"
+            formLabel="Purchase Requisition (PR)"
+            fields={flexiFields}
+            onChange={setFlexiFields}
+            compact
+          />
 
           <DialogFooter className="gap-2 sm:gap-0 pt-2 border-t border-border/50">
             <Button type="button" variant="outline" onClick={onClose} disabled={submitting}>

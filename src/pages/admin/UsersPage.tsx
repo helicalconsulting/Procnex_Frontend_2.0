@@ -6,6 +6,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useServiceData } from '../../hooks/useServiceData';
 import { adminService } from '../../services/adminService';
 import { companySettingsService } from '../../services/companySettingsService';
+import { ACTIVE_BRANCH_KEY } from '../../components/layout/BranchSwitcher';
 import { COUNTRY_CODES } from '../../config/countryCodes';
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
 import PhoneInput from '../../components/shared/PhoneInput';
@@ -198,7 +199,7 @@ const ALL_COLUMNS: UserColumnDef[] = [
 // ─── Component ──────────────────────────────────────────────
 
 export default function UsersPage() {
-  const { hasPermission, user: signedInUser } = useAuth();
+  const { hasPermission, user: signedInUser, roles: authRoles } = useAuth();
   const userCompanyCode = signedInUser?.companyCode;
 
   const { data: users, loading, error, reload, forceRefresh } = useServiceData(
@@ -235,20 +236,71 @@ export default function UsersPage() {
     { cacheKey: 'users:branches' }
   );
 
-  // ── Company User Limit ──
+  // ── Company User Limit (Company-wide across all branches) ──
   const [maxUsersAllowed, setMaxUsersAllowed] = useState<number>(50);
+  const [companyActiveUsers, setCompanyActiveUsers] = useState<number | null>(null);
+  const [activeBranchScopeId, setActiveBranchScopeId] = useState<string>(() =>
+    localStorage.getItem(ACTIVE_BRANCH_KEY) || ''
+  );
+
   useEffect(() => {
-    (async () => {
+    const onBranchScopeChanged = (e: Event) => {
+      const detailBranchId = (e as CustomEvent)?.detail?.branchId;
+      setActiveBranchScopeId(
+        typeof detailBranchId === 'string'
+          ? detailBranchId
+          : localStorage.getItem(ACTIVE_BRANCH_KEY) || ''
+      );
+    };
+    window.addEventListener('branchScopeChanged', onBranchScopeChanged);
+    return () => window.removeEventListener('branchScopeChanged', onBranchScopeChanged);
+  }, []);
+
+  const refreshUserQuota = useCallback(async () => {
+    try {
+      const quota = await adminService.getUserQuota();
+      if (typeof quota?.maxUsersAllowed === 'number') {
+        setMaxUsersAllowed(quota.maxUsersAllowed);
+      }
+      if (typeof quota?.companyActiveUsersCount === 'number') {
+        setCompanyActiveUsers(quota.companyActiveUsersCount);
+      }
+    } catch {
       try {
         const prof = await companySettingsService.getCompanyProfile();
-        if (prof?.maxUsers) {
-          setMaxUsersAllowed(prof.maxUsers);
-        }
+        if (prof?.maxUsers) setMaxUsersAllowed(prof.maxUsers);
       } catch {
         // ignore
       }
-    })();
+    }
   }, []);
+
+  useEffect(() => {
+    refreshUserQuota();
+  }, [refreshUserQuota]);
+
+  const isGlobalAdmin = useMemo(() => {
+    return (authRoles || []).some((r: any) => {
+      const roleLower = String(typeof r === 'string' ? r : r?.roleName || r?.name || '').toLowerCase().trim();
+      return (
+        roleLower === 'super admin' ||
+        roleLower === 'superadmin' ||
+        roleLower === 'admin' ||
+        roleLower === 'administrator' ||
+        roleLower === 'company_admin'
+      );
+    });
+  }, [authRoles]);
+
+  const lockedBranchId = useMemo(() => {
+    if (!isGlobalAdmin && signedInUser?.branchId) {
+      return signedInUser.branchId;
+    }
+    if (activeBranchScopeId && activeBranchScopeId.toUpperCase() !== 'ALL') {
+      return activeBranchScopeId;
+    }
+    return null;
+  }, [isGlobalAdmin, signedInUser?.branchId, activeBranchScopeId]);
 
   // ── Optimistic status toggle state ──────────────────────────
   const accessRequests = useRef(new Set<string>());
@@ -291,48 +343,40 @@ export default function UsersPage() {
   const [widgetSaving, setWidgetSaving] = useState(false);
   const [widgetError, setWidgetError] = useState('');
 
-  // P2P User position options: only operational Positions from Company Settings
+  // P2P User position options: active Positions from Company Settings + P2P-tagged roles (excluding Super Admin)
   const p2pPositionOptions = useMemo(() => {
     const positionNames = positions.filter((p) => p.isActive).map((p) => p.name);
-    const defaultP2p = [
-      'Purchase Clerk',
-      'Store Keeper',
-      'Procurement Officer',
-      'Inventory Manager',
-      'Store In-Charge',
-      'Material Specialist',
-    ];
-    const combined = [...new Set([...positionNames, ...defaultP2p])];
+    const p2pRoleNames = roleRecords
+      .filter((r) => r.userType === 'P2P')
+      .map((r) => r.roleName);
+    const combined = [...new Set([...positionNames, ...p2pRoleNames])].filter(
+      (name) => !['super admin', 'superadmin'].includes(name.toLowerCase().trim())
+    );
     return combined.sort((a, b) => a.localeCompare(b));
-  }, [positions]);
+  }, [positions, roleRecords]);
 
-  // Workflow User role options: only Approval & Governance Roles
+  // Workflow User role options: only Workflow Approval & Governance Roles from DB (excluding Super Admin)
   const workflowRoleOptions = useMemo(() => {
-    const roleNames = roleRecords.map((r) => r.roleName);
-    const defaultWorkflow = [
-      'Approver',
-      'Purchase Manager',
-      'Finance Manager',
-      'Finance Approver',
-      'Department Head',
-      'Administrator',
-      'Super Admin',
-      'General Manager',
-      'Director',
-    ];
-    const combined = [...new Set([...roleNames, ...defaultWorkflow])];
+    const roleNames = roleRecords
+      .filter((r) => r.userType !== 'P2P')
+      .map((r) => r.roleName);
+    const combined = [...new Set(roleNames)].filter(
+      (name) => !['super admin', 'superadmin'].includes(name.toLowerCase().trim())
+    );
     return combined.sort((a, b) => a.localeCompare(b));
   }, [roleRecords]);
 
-  // Combined roles from DB (Roles & Permissions) with active company positions from DB
+  // Combined roles from DB (Roles & Permissions) with active company positions from DB (excluding Super Admin)
   const positionRoleOptions = useMemo(() => {
     const roleNames = roleRecords.map((r) => r.roleName);
     const positionNames = positions
       .filter((p) => p.isActive)
       .map((p) => p.name);
     const currentEditRole = editingUser?.apiRoleName || editingUser?.role;
-    const all = [...roleNames, ...positionNames, currentEditRole].filter(Boolean) as string[];
-    return [...new Set(all)].sort((a, b) => a.localeCompare(b));
+    const all = [...roleNames, ...positionNames]
+      .filter((name) => !['super admin', 'superadmin'].includes(String(name).toLowerCase().trim()));
+    if (currentEditRole) all.push(currentEditRole);
+    return [...new Set(all.filter(Boolean) as string[])].sort((a, b) => a.localeCompare(b));
   }, [roleRecords, positions, editingUser]);
 
   const perPage = 8;
@@ -540,7 +584,7 @@ export default function UsersPage() {
     setNewPhone('');
     setNewRole('');
     setNewDepartment('');
-    setNewBranchId('');
+    setNewBranchId(lockedBranchId || '');
     setNewPosition('');
     setNewMobileAccess(false);
     setDocAadhaar(null);
@@ -548,7 +592,7 @@ export default function UsersPage() {
     setDocOffer(null);
     setCreateModalError(null);
     setShowModal(true);
-  }, []);
+  }, [lockedBranchId]);
 
   const isNewEmailInvalid = useMemo(() => {
     if (!newEmail.trim()) return false;
@@ -578,6 +622,11 @@ export default function UsersPage() {
       return;
     }
 
+    if (isUserLimitReached) {
+      setCreateModalError(`Company user limit reached (${effectiveCompanyActiveUsers} / ${maxUsersAllowed} active users). Upgrade your limit to add more users.`);
+      return;
+    }
+
     setActionLoading(true);
     setPageMsg(null);
     setCreateModalError(null);
@@ -589,7 +638,7 @@ export default function UsersPage() {
         password: newPassword,
         phone: newPhone.trim() ? `${newCountryCode}${newPhone.trim()}` : undefined,
         department: newDepartment.trim(),
-        branchId: newBranchId || undefined,
+        branchId: lockedBranchId || newBranchId || undefined,
         position: selectedUserType === 'rfq' ? newPosition : undefined,
         companyCode: userCompanyCode || undefined,
         roleName,
@@ -606,6 +655,7 @@ export default function UsersPage() {
       setCurrentPage(1);
       setShowModal(false);
       await reload();
+      await refreshUserQuota();
 
       // Configure widgets after the user has been created.
       setWidgetError('');
@@ -686,7 +736,7 @@ export default function UsersPage() {
     }
   }, [
     editingUser, editFullName, editEmail, isEditEmailInvalid, editPhone, editCountryCode,
-    editDepartment, editBranchId, editRoleName, editMobileAccess, forceRefresh, actionLoading, hasPermission,
+    editDepartment, editBranchId, editRoleName, editUserType, editMobileAccess, forceRefresh, actionLoading, hasPermission,
   ]);
 
   const handleConfirmDelete = useCallback(async () => {
@@ -796,9 +846,17 @@ export default function UsersPage() {
     return `${date.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}, ${date.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}`;
   };
 
+  const effectiveCompanyActiveUsers = companyActiveUsers ?? summary.active;
+
   const isUserLimitReached = useMemo(() => {
-    return summary.active >= maxUsersAllowed;
-  }, [summary.active, maxUsersAllowed]);
+    return effectiveCompanyActiveUsers >= maxUsersAllowed;
+  }, [effectiveCompanyActiveUsers, maxUsersAllowed]);
+
+  const isUserLimitNear = useMemo(() => {
+    if (isUserLimitReached || maxUsersAllowed <= 0) return false;
+    const remaining = maxUsersAllowed - effectiveCompanyActiveUsers;
+    return remaining <= 2 || effectiveCompanyActiveUsers >= Math.ceil(maxUsersAllowed * 0.85);
+  }, [isUserLimitReached, effectiveCompanyActiveUsers, maxUsersAllowed]);
 
   return (
     <PageFrame className="users-workspace">
@@ -818,13 +876,19 @@ export default function UsersPage() {
         description="Manage users, assign roles, and control access"
         actions={
           <div className="flex items-center gap-3">
-            <div className={cn(
-              "inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border transition-all",
-              isUserLimitReached ? "bg-red-500/10 border-red-500 text-red-500" : "bg-muted/60 border-border text-foreground"
-            )}>
-              <Users size={16} />
-              <span>Active Users: {summary.active} / {maxUsersAllowed} Limit</span>
-            </div>
+            {!lockedBranchId && (
+              <div className={cn(
+                "inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border transition-all",
+                isUserLimitReached
+                  ? "bg-red-500/10 border-red-500 text-red-500"
+                  : isUserLimitNear
+                  ? "bg-amber-500/10 border-amber-500 text-amber-600"
+                  : "bg-muted/60 border-border text-foreground"
+              )}>
+                <Users size={16} />
+                <span>Active Users: {effectiveCompanyActiveUsers} / {maxUsersAllowed} Limit</span>
+              </div>
+            )}
 
             <Button
               onClick={(!isUserLimitReached && hasPermission('User Management', 'canCreate')) ? openAddModal : undefined}
@@ -840,7 +904,15 @@ export default function UsersPage() {
       {isUserLimitReached && (
         <div className="mb-4">
           <MessageStrip type="warning">
-            <strong>Company User Limit Reached:</strong> Your organization has reached its maximum active user limit ({summary.active} / {maxUsersAllowed} active users). Please contact your service provider (Procnex Support) to upgrade your user limit.
+            <strong>Company User Limit Reached:</strong> Your organization has reached its maximum active user limit ({effectiveCompanyActiveUsers} / {maxUsersAllowed} active users across all branches). Please contact your service provider (Procnex Support) to upgrade your user limit.
+          </MessageStrip>
+        </div>
+      )}
+
+      {isUserLimitNear && (
+        <div className="mb-4">
+          <MessageStrip type="warning">
+            <strong>Approaching Company User Limit:</strong> {effectiveCompanyActiveUsers} of {maxUsersAllowed} active user seats used across your company ({maxUsersAllowed - effectiveCompanyActiveUsers} remaining).
           </MessageStrip>
         </div>
       )}
@@ -1417,13 +1489,42 @@ export default function UsersPage() {
                   )}
                   <div className="users-modal__row" style={{ marginTop: 8 }}>
                     <div className="users-modal__field" style={{ width: '100%' }}>
-                      <label htmlFor="users-newBranch" className="users-modal__label"><Building2 size={13} style={{ marginRight: 4 }} />Branch <span className="text-[11px] text-muted-foreground font-normal">(Optional)</span></label>
-                      <Select id="users-newBranch" disabled={actionLoading} className="users-modal__select" value={newBranchId} onChange={(e) => setNewBranchId(e.target.value)}>
+                      <label htmlFor="users-newBranch" className="users-modal__label">
+                        <Building2 size={13} style={{ marginRight: 4 }} />Branch{' '}
+                        {lockedBranchId ? (
+                          <span className="text-[11px] text-primary font-semibold">(Locked to current branch)</span>
+                        ) : (
+                          <span className="text-[11px] text-muted-foreground font-normal">(Optional)</span>
+                        )}
+                      </label>
+                      <Select
+                        id="users-newBranch"
+                        disabled={actionLoading || Boolean(lockedBranchId)}
+                        className="users-modal__select"
+                        value={lockedBranchId || newBranchId}
+                        onChange={(e) => {
+                          if (!lockedBranchId) setNewBranchId(e.target.value);
+                        }}
+                      >
                         <option value="">Select branch</option>
                         {branches.filter((b) => b.isActive).map((b) => (<option key={b.id} value={b.id}>{b.name} ({b.code})</option>))}
                       </Select>
+                      {lockedBranchId && (
+                        <p className="users-modal__field-hint">
+                          User will be created directly inside this active branch.
+                        </p>
+                      )}
                     </div>
                   </div>
+                  {(isUserLimitReached || isUserLimitNear) && (
+                    <div style={{ marginTop: 8 }}>
+                      <MessageStrip type="warning" compact>
+                        {isUserLimitReached
+                          ? `Company user limit reached (${effectiveCompanyActiveUsers} / ${maxUsersAllowed} active users). Cannot create more users.`
+                          : `Company user limit warning: ${effectiveCompanyActiveUsers} / ${maxUsersAllowed} active users used (${maxUsersAllowed - effectiveCompanyActiveUsers} seat(s) left).`}
+                      </MessageStrip>
+                    </div>
+                  )}
                   <div className="users-mobile-setting">
                     <div className="users-mobile-setting__heading">
                       <span className="users-modal__label"><Smartphone size={18} /> Allow Mobile App Access</span>
@@ -1574,7 +1675,20 @@ export default function UsersPage() {
               <div className="users-modal__row">
                 <div className="users-modal__field">
                   <label htmlFor="users-editUserType" className="users-modal__label">User Type <span className="users-required" aria-hidden="true">*</span></label>
-                  <Select id="users-editUserType" disabled={actionLoading} className="users-modal__select" value={editUserType} onChange={(e) => setEditUserType(e.target.value as any)}>
+                  <Select
+                    id="users-editUserType"
+                    disabled={actionLoading}
+                    className="users-modal__select"
+                    value={editUserType}
+                    onChange={(e) => {
+                      const nextType = (e.target.value === 'WORKFLOW' ? 'WORKFLOW' : 'P2P') as 'P2P' | 'WORKFLOW';
+                      setEditUserType(nextType);
+                      const nextOptions = nextType === 'P2P' ? p2pPositionOptions : workflowRoleOptions;
+                      if (!nextOptions.includes(editRoleName)) {
+                        setEditRoleName('');
+                      }
+                    }}
+                  >
                     <option value="P2P">🛒 P2P User (Procurement Operations)</option>
                     <option value="WORKFLOW">⚡ Workflow User (Approvals & Governance)</option>
                   </Select>

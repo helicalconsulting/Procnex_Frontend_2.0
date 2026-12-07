@@ -842,7 +842,7 @@ export default function BankPaymentVoucherModal({ data, onClose }: BankPaymentVo
               name = (data as any).approvedBy && !isGenericName((data as any).approvedBy) ? (data as any).approvedBy : roleName;
             }
 
-            let sigUrl = isApproved ? getSigForLevel(levelNum, name, item.approverId) : undefined;
+            let sigUrl = isApproved ? (getSigForLevel(levelNum, name, item.approverId) || item.signatureUrl) : undefined;
             if (isApproved && !sigUrl) {
               const matchedSig = uniqueDocSigs.find((d: any) => Number(d.levelNumber) === levelNum);
               sigUrl = matchedSig?.dataUrl;

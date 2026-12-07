@@ -29,6 +29,7 @@ import ActionSendingOverlay from '../../components/shared/ActionSendingOverlay';
 import { DetailSkeleton } from '../../components/shared/Skeleton';
 import PhoneInput from '../../components/shared/PhoneInput';
 import { COUNTRY_CODES } from '../../config/countryCodes';
+import { DataEntryFlexiFields, normalizeFlexiFieldList } from '../../components/shared/DataEntryFlexiFields';
 import './PurchaseRequisitionPage.css';
 
 // ─── Helper ─────────────────────────────────────────────────
@@ -939,7 +940,7 @@ export default function PurchaseRequisitionPage() {
     const convertedItems = (pr.items || []).map((item) => {
       const origPrice = Number(item.unitPrice) || 0;
       const convertedPrice = origPrice > 0
-        ? Math.round(convert(origPrice, prevCurrency, newCurrency) * 100) / 100
+        ? Math.round(convert(origPrice, prevCurrency, newCurrency, { documentType: 'PR', documentId: pr.id }) * 100) / 100
         : origPrice;
       const updatedItem = { ...item, unitPrice: convertedPrice };
       return { ...updatedItem, total: calcItemTotal(updatedItem, taxMode) };
@@ -1480,7 +1481,7 @@ export default function PurchaseRequisitionPage() {
 
       setTimeout(() => {
         setShowSendingOverlay(false);
-        navigate('/procurement/purchase-requisitions');
+        navigate('/procurement/purchase-orders');
       }, 2200);
     } catch (err: any) {
       setShowSendingOverlay(false);
@@ -2610,6 +2611,14 @@ export default function PurchaseRequisitionPage() {
                 <label>Special Instructions</label>
                 <textarea rows={3} value={pr.specialInstructions} disabled={isReadOnly} onChange={e => updateField('specialInstructions', e.target.value)} placeholder="Special instructions for vendor..." />
               </div>
+              <DataEntryFlexiFields
+                formKey="purchase_requisition"
+                formLabel="Purchase Requisition (PR)"
+                fields={normalizeFlexiFieldList(pr.flexiFields)}
+                onChange={(next) => updateField('flexiFields', next)}
+                disabled={isFormDisabled}
+                compact
+              />
             </div>
           </section>
 

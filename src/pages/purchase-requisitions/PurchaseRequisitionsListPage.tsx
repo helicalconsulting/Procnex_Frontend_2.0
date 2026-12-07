@@ -43,6 +43,7 @@ import ColumnCustomizer from '../../components/shared/ColumnCustomizer';
 import type { ColumnDef } from '../../hooks/columnPreferences';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
+import { FlexiFieldsReadOnlySection } from '../../components/shared/DataEntryFlexiFields';
 import { consolidateLineItems } from '../../utils/consolidation';
 import { Card } from '../../components/ui/card';
 import {
@@ -742,7 +743,7 @@ export default function PurchaseRequisitionsListPage() {
         const itemCurrency = (matched.currency || companyDefaultCurrency || 'AED').trim().toUpperCase();
         const basePrice = Number(matched.standardPrice);
         if (itemCurrency && targetCurrency && itemCurrency !== targetCurrency) {
-          const convertedVal = convert(basePrice, itemCurrency, targetCurrency);
+          const convertedVal = convert(basePrice, itemCurrency, targetCurrency, { documentType: 'PR' });
           unitPrice = Math.round(convertedVal * 100) / 100;
         } else {
           unitPrice = basePrice;
@@ -1305,7 +1306,7 @@ export default function PurchaseRequisitionsListPage() {
       baseRequisitionsForUser.reduce((acc, r) => {
         const amt = Number(r.grandTotal || r.totalAmount || 0);
         const fromCurr = r.currency || companyDefaultCurrency;
-        return acc + (convert ? convert(amt, fromCurr, companyDefaultCurrency) : amt);
+        return acc + (convert ? convert(amt, fromCurr, companyDefaultCurrency, { documentType: 'PR', documentId: r.id }) : amt);
       }, 0),
     [baseRequisitionsForUser, convert, companyDefaultCurrency]
   );
@@ -2407,6 +2408,8 @@ export default function PurchaseRequisitionsListPage() {
                 })()}
 
                 {/* Conversion / Routing Status */}
+                <FlexiFieldsReadOnlySection fields={(viewingPr as any).flexiFields} />
+
                 <div className="rounded-xl border border-border/70 bg-card p-3.5">
                   <span className="text-muted-foreground block text-xs font-medium mb-1.5">Procurement Routing Status:</span>
                   {viewingPr.conversionStatus === 'CONVERTED_TO_RFQ' ? (

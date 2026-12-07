@@ -1,5 +1,6 @@
 import { USE_MOCK } from '../config/mock';
 import { apiRequest } from '../api/client';
+import type { FlexiFieldEntry } from '../components/shared/DataEntryFlexiFields';
 
 export interface APInvoice {
   id: string;
@@ -7,6 +8,8 @@ export interface APInvoice {
   vendorName: string;
   poNumber: string;
   poId?: string;
+  grnId?: string;
+  grnIds?: string[];
   grnNumber?: string;
   amount: number;
   paidAmount?: number;
@@ -21,6 +24,7 @@ export interface APInvoice {
   lineItems?: any[];
   items?: any[];
   attachments?: any[];
+  flexiFields?: FlexiFieldEntry[] | null;
   comments?: string;
   grn?: any;
   purchaseOrder?: any;
@@ -54,6 +58,7 @@ async function apiList(params?: { poId?: string; vendorId?: string; search?: str
       poNumber: String(inv.poNumber || (inv.purchaseOrder as { poNumber?: string })?.poNumber || '—'),
       poId: String(inv.poId || (inv.purchaseOrder as { id?: string })?.id || ''),
       grnId: inv.grnId ? String(inv.grnId) : ((inv.grn as any)?.id ? String((inv.grn as any).id) : undefined),
+      grnIds: Array.isArray(inv.grnIds) ? inv.grnIds.map(String) : undefined,
       grnNumber: inv.grnNumber ? String(inv.grnNumber) : ((inv.grn as any)?.grnNumber ? String((inv.grn as any).grnNumber) : undefined),
       amount: (() => {
         let amt = Number(inv.amount ?? inv.totalAmount ?? 0);
@@ -102,6 +107,7 @@ async function apiList(params?: { poId?: string; vendorId?: string; search?: str
         return Array.isArray(raw) ? raw : undefined;
       })(),
       attachments: inv.attachments as any[] | undefined,
+      flexiFields: Array.isArray(inv.flexiFields) ? (inv.flexiFields as FlexiFieldEntry[]) : undefined,
       comments: inv.comments ? String(inv.comments) : undefined,
       grn: inv.grn,
       purchaseOrder: inv.purchaseOrder,

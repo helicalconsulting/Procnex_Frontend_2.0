@@ -773,7 +773,7 @@ export default function VendorRFQsPage() {
     return quotModal.items.reduce((sum, item, idx) => {
       const itemCurrency = itemCurrencies[idx] || companyDefaultCurrency;
       const lineTotal = item.quantity * (quotPrices[idx] || 0);
-      return sum + convert(lineTotal, itemCurrency, currency);
+      return sum + convert(lineTotal, itemCurrency, currency, { documentType: 'QUOTATION' });
     }, 0);
   }, [quotModal, quotPrices, itemCurrencies, companyDefaultCurrency, currency, convert]);
 
@@ -802,7 +802,7 @@ export default function VendorRFQsPage() {
       const unitPrice = quotPrices[idx] || 0;
       const itemCurrency = itemCurrencies[idx] || companyDefaultCurrency;
       // Convert unit price and line total from per-item currency to quotation currency
-      const convertedUnitPrice = convert(unitPrice, itemCurrency, currency);
+      const convertedUnitPrice = convert(unitPrice, itemCurrency, currency, { documentType: 'QUOTATION' });
       const convertedLineTotal = item.quantity * convertedUnitPrice;
       return {
         rfqItemId: item.id,

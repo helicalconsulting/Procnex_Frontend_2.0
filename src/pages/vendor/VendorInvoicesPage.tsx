@@ -161,10 +161,10 @@ export default function VendorInvoicesPage() {
   }, [invoices]);
 
   const summary = useMemo(() => ({
-    totalAmount: normalizedInvoices.reduce((sum, invoice) => sum + convert(invoice.totalAmount || 0, (invoice as any).currency || companyDefaultCurrency, displayCurrency), 0),
-    paid: normalizedInvoices.filter((invoice) => invoice.status === 'PAID').reduce((sum, invoice) => sum + convert(invoice.totalAmount || 0, (invoice as any).currency || companyDefaultCurrency, displayCurrency), 0),
-    pending: normalizedInvoices.filter((invoice) => ['PENDING', 'APPROVED'].includes(invoice.status)).reduce((sum, invoice) => sum + convert(invoice.totalAmount || 0, (invoice as any).currency || companyDefaultCurrency, displayCurrency), 0),
-    overdue: normalizedInvoices.filter((invoice) => invoice.status === 'OVERDUE').reduce((sum, invoice) => sum + convert(invoice.totalAmount || 0, (invoice as any).currency || companyDefaultCurrency, displayCurrency), 0),
+    totalAmount: normalizedInvoices.reduce((sum, invoice) => sum + convert(invoice.totalAmount || 0, (invoice as any).currency || companyDefaultCurrency, displayCurrency, { documentType: 'PI', documentId: invoice.id }), 0),
+    paid: normalizedInvoices.filter((invoice) => invoice.status === 'PAID').reduce((sum, invoice) => sum + convert(invoice.totalAmount || 0, (invoice as any).currency || companyDefaultCurrency, displayCurrency, { documentType: 'PI', documentId: invoice.id }), 0),
+    pending: normalizedInvoices.filter((invoice) => ['PENDING', 'APPROVED'].includes(invoice.status)).reduce((sum, invoice) => sum + convert(invoice.totalAmount || 0, (invoice as any).currency || companyDefaultCurrency, displayCurrency, { documentType: 'PI', documentId: invoice.id }), 0),
+    overdue: normalizedInvoices.filter((invoice) => invoice.status === 'OVERDUE').reduce((sum, invoice) => sum + convert(invoice.totalAmount || 0, (invoice as any).currency || companyDefaultCurrency, displayCurrency, { documentType: 'PI', documentId: invoice.id }), 0),
   }), [normalizedInvoices, displayCurrency, companyDefaultCurrency, convert]);
 
   const dispatchSummary = useMemo(() => {
@@ -210,7 +210,7 @@ export default function VendorInvoicesPage() {
 
   const amount = (value: number, fromCurrency?: string) => {
     const v = Number(value || 0);
-    return formatAmount(convert(v, fromCurrency || companyDefaultCurrency, displayCurrency), displayCurrency);
+    return formatAmount(convert(v, fromCurrency || companyDefaultCurrency, displayCurrency, { documentType: 'PI' }), displayCurrency);
   };
   const formatDate = (date: string) => {
     if (!date) return '—';

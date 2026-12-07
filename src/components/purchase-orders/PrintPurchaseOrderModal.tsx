@@ -849,10 +849,10 @@ export default function PrintPurchaseOrderModal({ data, onClose }: PrintPurchase
     quotationNumber: (data as any).quotationNumber || fullPO?.quotationNumber || (data as any).sourceReferences?.supplierQuotationNo,
     requisitionNumber: (data as any).requisitionNumber || fullPO?.requisitionNumber || (data as any).sourceReferences?.prNo,
     paymentPlanSnapshot: (data as any).paymentPlanSnapshot || fullPO?.paymentPlanSnapshot,
-    branchId: (data as any).branchId || fullPO?.branchId || (data as any).branch?.id || fullPO?.branch?.id,
-    branchCode: (data as any).branchCode || fullPO?.branchCode || (data as any).branch?.code || fullPO?.branch?.code,
-    branchName: (data as any).branchName || fullPO?.branchName || (data as any).branch?.name || fullPO?.branch?.name,
-    branch: (data as any).branch || fullPO?.branch,
+    branchId: fullPO?.branchId || (data as any).branchId || fullPO?.branch?.id || (data as any).branch?.id,
+    branchCode: fullPO?.branchCode || (data as any).branchCode || fullPO?.branch?.code || (data as any).branch?.code,
+    branchName: fullPO?.branchName || (data as any).branchName || fullPO?.branch?.name || (data as any).branch?.name,
+    branch: fullPO?.branch || (data as any).branch,
   };
 
   return (

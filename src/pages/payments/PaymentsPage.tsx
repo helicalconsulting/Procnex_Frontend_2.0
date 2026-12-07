@@ -206,7 +206,11 @@ function mapPayment(payment: ServicePayment): Payment {
     grnNumbers: (payment as any).grnNumbers,
     grossAmount: payment.grossAmount,
     tdsAmount: payment.tdsAmount,
-  };
+    branchId: (payment as any).branchId,
+    branchCode: (payment as any).branchCode,
+    branchName: (payment as any).branchName,
+    branch: (payment as any).branch,
+  } as Payment;
 }
 
 function StatusBadge({
@@ -461,13 +465,6 @@ export default function PaymentsPage() {
             )
           : false;
 
-        const canAct =
-          !allApproved &&
-          !hasApprovedPriorLevel &&
-          !returnedByMe &&
-          Boolean(pendingRow) &&
-          isUserMatchingPendingStep;
-
         const userReturnedRecord = rows.find(
           (r) =>
             r.status === 'RETURNED' &&
@@ -479,6 +476,13 @@ export default function PaymentsPage() {
         );
         const returnedLevel = Number(userReturnedRecord?.currentLevel || userReturnedRecord?.levelNumber || (userReturnedRecord as any)?.level?.levelNumber) || 0;
         const returnedByMe = Boolean(userReturnedRecord && !isUserMatchingPendingStep && currentLevel <= returnedLevel);
+
+        const canAct =
+          !allApproved &&
+          !hasApprovedPriorLevel &&
+          !returnedByMe &&
+          Boolean(pendingRow) &&
+          isUserMatchingPendingStep;
 
         if (activeApp) {
           let status: PaymentStatus;
@@ -774,7 +778,7 @@ export default function PaymentsPage() {
                 : `Awaiting Level ${levelNum} Approval`);
             const date = item.actionAt ? new Date(item.actionAt).toISOString().slice(0, 10) : selectedPrintVoucher.date;
 
-            const foundSig = isApproved ? getSigForLevel(levelNum, item.approverId, name) : undefined;
+            const foundSig = isApproved ? (getSigForLevel(levelNum, item.approverId, name) || item.signatureUrl) : undefined;
             const signatureUrl = isApproved
               ? (foundSig || (levelNum === 1 && uniqueDocSigs.length === 0 ? defaultSigUrl : undefined))
               : undefined;
@@ -787,6 +791,10 @@ export default function PaymentsPage() {
               status: isApproved ? ('APPROVED' as const) : ('PENDING' as const),
               comments,
               signatureUrl,
+              branchId: item.approverBranchId || null,
+              branchCode: item.approverBranchCode || null,
+              branchName: item.approverBranchName || null,
+              branch: item.approverBranch || null,
             };
           });
           setVoucherApprovers(mapped);
@@ -1197,6 +1205,7 @@ export default function PaymentsPage() {
           }
 
           await Promise.all(sigPromises);
+          invalidateApiCache('/signatures');
           invalidateApiCache('/approvals');
           invalidateApiCache('/payments');
           window.dispatchEvent(new CustomEvent('heliflow:approval-updated'));
@@ -2136,6 +2145,10 @@ export default function PaymentsPage() {
             poNumbers: selectedPrintVoucher.poNumbers,
             grnNumbers: selectedPrintVoucher.grnNumbers,
             attachments: resolvePaymentAttachments(selectedPrintVoucher.paymentNumber, selectedPrintVoucher.invoiceRef, selectedPrintVoucher.attachments),
+            branchId: (selectedPrintVoucher as any).branchId,
+            branchCode: (selectedPrintVoucher as any).branchCode,
+            branchName: (selectedPrintVoucher as any).branchName,
+            branch: (selectedPrintVoucher as any).branch,
             approvers: voucherApprovers || undefined,
           }}
           onClose={() => setSelectedPrintVoucher(null)}

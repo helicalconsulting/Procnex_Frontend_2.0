@@ -42,6 +42,7 @@ import {
   Sparkles,
   Maximize2,
   Percent,
+  MessageSquare,
 } from 'lucide-react';
 import {
   calculateVendorMatchAnalysis,
@@ -360,6 +361,7 @@ export default function OnboardingQueuePage() {
   const [busyId, setBusyId] = useState<string | number | null>(null);
   const [rejectTarget, setRejectTarget] = useState<QueueRow | null>(null);
   const [rejectReason, setRejectReason] = useState('');
+  const [rejectionCommentTarget, setRejectionCommentTarget] = useState<QueueRow | null>(null);
   const [approveTarget, setApproveTarget] = useState<QueueRow | null>(null);
   const [approveMessage, setApproveMessage] = useState('');
   const [documentTarget, setDocumentTarget] = useState<QueueRow | null>(null);
@@ -519,6 +521,7 @@ export default function OnboardingQueuePage() {
     const unsubDocVerified = sseClient.on('vendor_document_verified', debouncedReload);
     const unsubDocRejected = sseClient.on('vendor_document_rejected', debouncedReload);
     const unsubUpdated = sseClient.on('vendor_updated', debouncedReload);
+    const unsubDeleted = sseClient.on('vendor_deleted', debouncedReload);
     const unsubQueueUpdated = sseClient.on('vendor_queue_updated', debouncedReload);
 
     // Catch-all for any vendor or onboarding related SSE broadcast
@@ -570,6 +573,7 @@ export default function OnboardingQueuePage() {
       unsubDocVerified();
       unsubDocRejected();
       unsubUpdated();
+      unsubDeleted();
       unsubQueueUpdated();
       unsubAny();
       window.removeEventListener('storage', handleStorage);
@@ -1037,11 +1041,15 @@ export default function OnboardingQueuePage() {
                               <Eye className="size-3.5" /> View
                             </Button>
                             {req.rejectionReason && (
-                              <span className="text-xs text-muted-foreground truncate max-w-[200px]" title={req.rejectionReason}>
-                                {req.rejectionReason.length > 35
-                                  ? req.rejectionReason.slice(0, 35) + '…'
-                                  : req.rejectionReason}
-                              </span>
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                className="h-8 text-xs gap-1.5 border-rose-500/30 text-rose-600 hover:bg-rose-500/10 hover:text-rose-700"
+                                onClick={() => setRejectionCommentTarget(req)}
+                                title="View rejection comment"
+                              >
+                                <MessageSquare className="size-3.5" /> Rejection Comment
+                              </Button>
                             )}
                           </div>
                         ) : (
@@ -1193,6 +1201,17 @@ export default function OnboardingQueuePage() {
                         </Button>
                       </>
                     )}
+                    {req.status === 'rejected' && req.rejectionReason && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-8 text-xs gap-1.5 border-rose-500/30 text-rose-600 hover:bg-rose-500/10 hover:text-rose-700"
+                        onClick={() => setRejectionCommentTarget(req)}
+                        title="View rejection comment"
+                      >
+                        <MessageSquare className="size-3.5" /> Rejection Comment
+                      </Button>
+                    )}
                   </div>
                 </article>
               ))}
@@ -1308,6 +1327,35 @@ export default function OnboardingQueuePage() {
                 onClick={handleRejectConfirm}
               >
                 {busyId === rejectTarget.id ? 'Rejecting…' : 'Confirm rejection'}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        )}
+      </Dialog>
+
+      {/* Rejection Comment Modal */}
+      <Dialog open={Boolean(rejectionCommentTarget)} onOpenChange={(open) => { if (!open) setRejectionCommentTarget(null); }}>
+        {rejectionCommentTarget && (
+          <DialogContent className="sm:max-w-[480px]">
+            <DialogHeader>
+              <div className="mb-2 grid size-11 place-items-center rounded-xl bg-rose-500/10 text-rose-600">
+                <MessageSquare className="size-5" />
+              </div>
+              <DialogTitle>Rejection Comment</DialogTitle>
+              <DialogDescription>
+                Reason recorded for rejecting {rejectionCommentTarget.name} ({rejectionCommentTarget.vendorNo}).
+              </DialogDescription>
+            </DialogHeader>
+
+            <div className="py-2">
+              <div className="rounded-xl border border-rose-500/20 bg-rose-500/5 p-4 text-sm text-foreground whitespace-pre-wrap break-words">
+                {rejectionCommentTarget.rejectionReason}
+              </div>
+            </div>
+
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setRejectionCommentTarget(null)}>
+                Close
               </Button>
             </DialogFooter>
           </DialogContent>
@@ -2066,7 +2114,7 @@ export default function OnboardingQueuePage() {
                       </div>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                         {snapshotData.flexiFields && Array.isArray(snapshotData.flexiFields) && snapshotData.flexiFields.length > 0 ? (
-                          (snapshotData.flexiFields as Array<{ fieldKey?: string; label: string; fieldType?: string }>).map((f, idx) => {
+                          (snapshotData.flexiFields as Array<{ fieldKey?: string; label: string; fieldType?: string; options?: string[] }>).map((f, idx) => {
                             const key = f.fieldKey || f.label;
                             const flexiVals = (snapshotData.flexiFieldValues as Record<string, string>) || {};
                             const val = flexiVals[key] ?? flexiVals[f.label] ?? flexiVals[f.fieldKey || ''];
@@ -2081,8 +2129,12 @@ export default function OnboardingQueuePage() {
                                     <a href={val} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline inline-flex items-center gap-1">
                                       View Attachment
                                     </a>
-                                  ) : isCheckbox && val ? (
-                                    val === 'Yes' || val === 'true' ? '✓ Yes' : '✗ No'
+                                  ) : isCheckbox && val !== undefined ? (
+                                    f.options && f.options.length > 1
+                                      ? (val || 'None selected')
+                                      : (val === 'Yes' || val === 'true'
+                                          ? `✓ Yes${f.options?.[0] ? ` (${f.options[0]})` : ''}`
+                                          : `✗ No${f.options?.[0] ? ` (${f.options[0]})` : ''}`)
                                   ) : isDate && val && !isNaN(new Date(val).getTime()) ? (
                                     new Date(val).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
                                   ) : (
