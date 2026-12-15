@@ -1939,8 +1939,12 @@ export const companySettingsService = {
   getFormConfig: USE_MOCK ? mockGetFormConfig : apiGetFormConfig,
   updateFormConfig: USE_MOCK ? mockUpdateFormConfig : apiUpdateFormConfig,
   seedFormConfig: USE_MOCK ? mockSeedFormConfig : apiSeedFormConfig,
-  listFormFieldConfigs: async (formKey?: string) => {
-    const query = formKey ? `?formKey=${encodeURIComponent(formKey)}` : '';
+  listFormFieldConfigs: async (formKey?: string, options?: { includeCommon?: boolean }) => {
+    const params = new URLSearchParams();
+    if (formKey) params.set('formKey', formKey);
+    if (options?.includeCommon === false) params.set('includeCommon', 'false');
+    const qs = params.toString();
+    const query = qs ? `?${qs}` : '';
     // cacheTtlMs: 0 — always fetch fresh so newly added fields appear immediately
     const data = await apiRequest<{ configs: FormFieldConfig[] }>(`/form-config/form-fields${query}`, { cacheTtlMs: 0 });
     const configs = data.configs || [];
@@ -1968,6 +1972,24 @@ export const companySettingsService = {
   },
   deleteFormFieldConfig: async (id: string) => {
     await apiRequest(`/form-config/form-fields/${id}`, { method: 'DELETE' });
+  },
+  shiftFormFieldConfigs: async (payload: {
+    sourceFieldIds: string[];
+    targetFormKey: string;
+    mode: 'copy' | 'move';
+    overwriteExisting?: boolean;
+  }): Promise<{
+    targetFormKey: string;
+    mode: 'copy' | 'move';
+    createdCount: number;
+    updatedCount: number;
+    skippedCount: number;
+    movedCount: number;
+  }> => {
+    return apiRequest('/form-config/form-fields/shift', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
   },
   // List of Values (LOV)
   listLovs: async (): Promise<CompanyLov[]> => {
@@ -2019,11 +2041,15 @@ export const companySettingsService = {
   updateSequenceSetting: apiUpdateSequenceSetting,
   generateNextSequence: apiGenerateNextSequence,
   backfillSupplierCodes: apiBackfillSupplierCodes,
-  // Passcode Security
+  // Passcode Security & Multi-Level Repository
   getSettingsPasswordStatus: apiGetSettingsPasswordStatus,
   verifySettingsPassword: apiVerifySettingsPassword,
   updateSettingsPassword: apiUpdateSettingsPassword,
   removeSettingsPassword: apiRemoveSettingsPassword,
+  listPasscodesRepository: apiListPasscodesRepository,
+  upsertPasscodeRepository: apiUpsertPasscodeRepository,
+  togglePasscodeRepository: apiTogglePasscodeRepository,
+  deletePasscodeRepository: apiDeletePasscodeRepository,
   // Warehouses
   listWarehouses: apiListWarehouses,
   createWarehouse: apiCreateWarehouse,
@@ -2117,14 +2143,72 @@ async function apiBackfillSupplierCodes(): Promise<{ updated: number; nextCounte
   return data;
 }
 
-// ─── Company Settings Access Passcode API ────────────────────────────────────
+// ─── Company Settings Access Passcode & Multi-Level Repository API ───────────
 
-async function apiGetSettingsPasswordStatus(): Promise<{ isPasswordProtected: boolean }> {
-  return apiRequest<{ isPasswordProtected: boolean }>('/company-settings/access-password/status', { cacheTtlMs: 0 });
+export type PasscodeLevel = 'USER' | 'BRANCH' | 'ADMIN' | 'SUPER_ADMIN';
+
+export interface SettingsPasscodeEntry {
+  id: string;
+  companyCode: string;
+  level: PasscodeLevel;
+  targetKey: string;
+  targetId: string | null;
+  targetLabel: string | null;
+  isActive: boolean;
+  updatedBy: string | null;
+  updatedByName: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
-async function apiVerifySettingsPassword(password: string): Promise<{ verified: boolean; isPasswordProtected: boolean }> {
-  return apiRequest<{ verified: boolean; isPasswordProtected: boolean }>('/company-settings/verify-access-password', {
+export interface PasscodeBranchOption {
+  id: string;
+  code: string;
+  name: string;
+  isDefault: boolean;
+}
+
+export interface PasscodeUserOption {
+  id: string;
+  fullName: string;
+  email: string;
+  roles: string[];
+  branchId: string | null;
+  branchCode: string | null;
+}
+
+export interface PasscodesRepositoryResponse {
+  passcodes: SettingsPasscodeEntry[];
+  branches: PasscodeBranchOption[];
+  users: PasscodeUserOption[];
+  callerLevel: PasscodeLevel;
+  callerBranchId: string | null;
+}
+
+async function apiGetSettingsPasswordStatus(): Promise<{
+  isPasswordProtected: boolean;
+  applicableLevel?: PasscodeLevel | 'LEGACY' | null;
+  targetLabel?: string | null;
+}> {
+  return apiRequest<{
+    isPasswordProtected: boolean;
+    applicableLevel?: PasscodeLevel | 'LEGACY' | null;
+    targetLabel?: string | null;
+  }>('/company-settings/access-password/status', { cacheTtlMs: 0 });
+}
+
+async function apiVerifySettingsPassword(password: string): Promise<{
+  verified: boolean;
+  isPasswordProtected: boolean;
+  applicableLevel?: PasscodeLevel | 'LEGACY' | null;
+  targetLabel?: string | null;
+}> {
+  return apiRequest<{
+    verified: boolean;
+    isPasswordProtected: boolean;
+    applicableLevel?: PasscodeLevel | 'LEGACY' | null;
+    targetLabel?: string | null;
+  }>('/company-settings/verify-access-password', {
     method: 'POST',
     body: JSON.stringify({ password }),
   });
@@ -2141,6 +2225,36 @@ async function apiRemoveSettingsPassword(currentPassword: string): Promise<{ isP
   return apiRequest<{ isPasswordProtected: boolean }>('/company-settings/access-password', {
     method: 'DELETE',
     body: JSON.stringify({ currentPassword }),
+  });
+}
+
+async function apiListPasscodesRepository(): Promise<PasscodesRepositoryResponse> {
+  return apiRequest<PasscodesRepositoryResponse>('/company-settings/passcodes', { cacheTtlMs: 0 });
+}
+
+async function apiUpsertPasscodeRepository(payload: {
+  level: PasscodeLevel;
+  targetId?: string | null;
+  newPasscode: string;
+  currentPasscode?: string;
+  isActive?: boolean;
+}): Promise<SettingsPasscodeEntry> {
+  return apiRequest<SettingsPasscodeEntry>('/company-settings/passcodes', {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
+async function apiTogglePasscodeRepository(id: string, isActive?: boolean): Promise<SettingsPasscodeEntry> {
+  return apiRequest<SettingsPasscodeEntry>(`/company-settings/passcodes/${encodeURIComponent(id)}/toggle`, {
+    method: 'PATCH',
+    body: JSON.stringify({ isActive }),
+  });
+}
+
+async function apiDeletePasscodeRepository(id: string): Promise<{ id: string }> {
+  return apiRequest<{ id: string }>(`/company-settings/passcodes/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
   });
 }
 

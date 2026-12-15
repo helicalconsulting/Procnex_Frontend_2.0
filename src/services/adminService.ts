@@ -5,14 +5,14 @@ import { pickList } from '../api/normalize';
 import { ALL_MOCK_USERS, MOCK_APPROVAL_LEVELS } from '../config/mockData';
 import type { ApprovalLevel, User } from '../types';
 
-type UserWithRoles = User & { roles?: string[]; role?: string };
+type UserWithRoles = User & { roles?: string[]; role?: string; passwordSetupEmailSent?: boolean };
 
 export interface CreateUserPayload {
   isMobileAccessEnabled?: boolean;
   fullName: string;
   username: string;
   email: string;
-  password: string;
+  password?: string;
   phone?: string;
   department?: string;
   position?: string;
@@ -130,7 +130,7 @@ async function apiCreateUser(payload: CreateUserPayload): Promise<UserWithRoles>
   formData.append('fullName', payload.fullName);
   formData.append('username', payload.username);
   formData.append('email', payload.email);
-  formData.append('password', payload.password);
+  if (payload.password) formData.append('password', payload.password);
   formData.append('roleName', payload.roleName);
   if (payload.phone) formData.append('phone', payload.phone);
   if (payload.department) formData.append('department', payload.department);

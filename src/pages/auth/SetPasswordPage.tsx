@@ -14,15 +14,18 @@ import { vendorPortalService, type CompanyBranding } from '../../services/vendor
 interface SetupValidation {
   valid: boolean;
   email: string;
-  vendorName: string;
+  vendorName?: string;
+  fullName?: string;
+  username?: string;
   companyCode?: string;
-  hasExistingPassword: boolean;
+  hasExistingPassword?: boolean;
 }
 
-async function fetchSetupValidation(token: string): Promise<SetupValidation> {
-  const res = await fetch(
-    `${API_BASE}/vendors/password-setup/validate?token=${encodeURIComponent(token)}`
-  );
+async function fetchSetupValidation(token: string, isEmployee: boolean): Promise<SetupValidation> {
+  const endpoint = isEmployee
+    ? `${API_BASE}/auth/password-setup/validate?token=${encodeURIComponent(token)}`
+    : `${API_BASE}/vendors/password-setup/validate?token=${encodeURIComponent(token)}`;
+  const res = await fetch(endpoint);
   const json = await res.json();
   if (!res.ok) throw new Error(json.error || json.message || 'Invalid or expired link');
   return (json.data ?? json) as SetupValidation;
@@ -31,16 +34,18 @@ async function fetchSetupValidation(token: string): Promise<SetupValidation> {
 async function submitPasswordSetup(
   token: string,
   password: string,
-  confirmPassword: string
-): Promise<{ token: string; vendor: { id: number; name: string; email: string }; companyCode?: string }> {
-  const res = await fetch(`${API_BASE}/vendors/password-setup`, {
+  confirmPassword: string,
+  isEmployee: boolean
+): Promise<{ token?: string; vendor?: { id: number; name: string; email: string }; companyCode?: string }> {
+  const endpoint = isEmployee ? `${API_BASE}/auth/password-setup` : `${API_BASE}/vendors/password-setup`;
+  const res = await fetch(endpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ token, password, confirmPassword }),
   });
   const json = await res.json();
   if (!res.ok) throw new Error(json.error || json.message || 'Failed to set password');
-  return (json.data ?? json) as { token: string; vendor: { id: number; name: string; email: string }; companyCode?: string };
+  return (json.data ?? json) as { token?: string; vendor?: { id: number; name: string; email: string }; companyCode?: string };
 }
 
 export default function SetPasswordPage() {
@@ -51,6 +56,7 @@ export default function SetPasswordPage() {
   const { isDark, toggleTheme } = useTheme();
   const { companyName, logoUrl, supportEmail } = useBranding();
   const token = searchParams.get('token')?.trim() || '';
+  const isEmployeePath = window.location.pathname.startsWith('/e/');
 
   const [validation, setValidation] = useState<SetupValidation | null>(null);
   const [tenantBranding, setTenantBranding] = useState<CompanyBranding | null>(null);
@@ -64,14 +70,18 @@ export default function SetPasswordPage() {
 
   useEffect(() => {
     if (!token) {
-      setValidateError('Missing setup link. Open the link from your approval email.');
+      setValidateError(
+        isEmployeePath
+          ? 'Missing setup link. Open the link from your welcome email.'
+          : 'Missing setup link. Open the link from your approval email.'
+      );
       setValidating(false);
       return;
     }
     let cancelled = false;
     (async () => {
       try {
-        const data = await fetchSetupValidation(token);
+        const data = await fetchSetupValidation(token, isEmployeePath);
         if (!cancelled) {
           setValidation(data);
           const targetCode = routeCompanyCode || data.companyCode;
@@ -88,7 +98,7 @@ export default function SetPasswordPage() {
       }
     })();
     return () => { cancelled = true; };
-  }, [token, routeCompanyCode]);
+  }, [token, routeCompanyCode, isEmployeePath]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -97,9 +107,8 @@ export default function SetPasswordPage() {
     if (password !== confirmPassword) { setError('Passwords do not match.'); return; }
     setIsSubmitting(true);
     try {
-      const res = await submitPasswordSetup(token, password, confirmPassword);
+      const res = await submitPasswordSetup(token, password, confirmPassword, isEmployeePath);
       const code = (routeCompanyCode || res.companyCode || validation?.companyCode || '').trim().toLowerCase();
-      const isEmployeePath = window.location.pathname.startsWith('/e/');
       if (code) {
         navigate(isEmployeePath ? `/e/${code}/login?passwordSet=1` : `/v/${code}/login?passwordSet=1`, { replace: true });
       } else {
@@ -130,9 +139,13 @@ export default function SetPasswordPage() {
         'Secure multi-factor authentication & portal encryption',
       ]}
       supportEmail={tenantBranding?.supportEmail || supportEmail}
-      portalLabel={PORTAL_NAMES.secondary}
+      portalLabel={isEmployeePath ? 'Employee' : PORTAL_NAMES.secondary}
       title={validation?.hasExistingPassword ? 'Reset Your Password' : 'Set Your Password'}
-      description="Choose a password only you know. Your procurement team cannot see it."
+      description={
+        isEmployeePath
+          ? 'Choose a password only you know. Your administrator cannot see it.'
+          : 'Choose a password only you know. Your procurement team cannot see it.'
+      }
       isDark={isDark}
       onThemeToggle={toggleTheme}
     >
@@ -153,7 +166,7 @@ export default function SetPasswordPage() {
             <CheckCircle2 size={17} className="mt-0.5 shrink-0" />
             <div>
               <span>{validation.hasExistingPassword ? 'Resetting password for ' : 'Welcome, '}</span>
-              <strong>{validation.vendorName}</strong>
+              <strong>{validation.fullName || validation.vendorName}</strong>
               <div className="text-xs opacity-85">{validation.email}</div>
             </div>
           </div>

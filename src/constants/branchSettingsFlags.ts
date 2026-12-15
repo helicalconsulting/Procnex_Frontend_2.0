@@ -1,5 +1,4 @@
 export type BranchSettingFlagKey =
-  | 'general.access_password'
   | 'general.currency_exchange'
   | 'general.language'
   | 'general.portal_name'
@@ -33,7 +32,6 @@ export interface BranchSettingFlagDef {
 }
 
 export const BRANCH_SETTING_FLAG_DEFS: BranchSettingFlagDef[] = [
-  { key: 'general.access_password', tab: 'general', tabLabel: 'General', label: 'Settings Access Passcode', description: 'Manage passcode lock for Company Settings.', recommended: false },
   { key: 'general.currency_exchange', tab: 'general', tabLabel: 'General', label: 'Currency & Exchange Rates', description: 'Configure default currency and exchange rate mode.', recommended: false },
   { key: 'general.language', tab: 'general', tabLabel: 'General', label: 'Language & Localization', description: 'Configure branch language and localization preferences.', recommended: false },
   { key: 'general.portal_name', tab: 'general', tabLabel: 'General', label: 'Portal Name', description: 'Customize primary portal name for the branch.', recommended: false },

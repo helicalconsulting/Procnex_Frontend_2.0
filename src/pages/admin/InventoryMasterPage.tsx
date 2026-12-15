@@ -3,6 +3,7 @@ import {
   Boxes,
   Plus,
   Download,
+  Upload,
   Search,
   RotateCcw,
   Edit3,
@@ -30,6 +31,9 @@ import {
   type ItemStatus,
 } from '../../services/itemMasterService';
 import { PageFrame, PageLead, MetricCard, EmptyState } from '../../components/ui/product';
+import { CsvImportModal } from '../../components/shared/CsvImportModal';
+import { exportCsvFile } from '../../utils/csv';
+import { buildInventoryCsvConfig, ITEM_CSV_HEADERS } from '../../utils/moduleCsvConfigs';
 import { Card } from '../../components/ui/card';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
@@ -112,6 +116,7 @@ export const InventoryMasterPage: React.FC = () => {
   const [stats, setStats] = useState<ItemMasterStats>(DEFAULT_STATS);
   const [loading, setLoading] = useState<boolean>(true);
   const [exporting, setExporting] = useState<boolean>(false);
+  const [importModalOpen, setImportModalOpen] = useState<boolean>(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   // Column Customizer State
@@ -505,18 +510,49 @@ export const InventoryMasterPage: React.FC = () => {
     );
   };
 
-  // Export CSV
+  // Export CSV (UTF-8 BOM Blob with 1-to-1 Import Headers)
   const handleExportCsv = async () => {
     try {
       setExporting(true);
-      await itemMasterService.exportCsv();
-      setFeedback({ type: 'success', text: 'CSV export started successfully' });
+      const rows = items.map((item) => [
+        item.itemCode,
+        item.itemName,
+        item.itemType,
+        item.productClass || '',
+        item.categoryHierarchy || '',
+        item.standardPrice,
+        item.currency,
+        item.taxRate,
+        item.currentStock,
+        item.minStock ?? '',
+        item.warehouseName || '',
+        item.brand || '',
+        item.partNumber || '',
+        item.hsnSacCode || '',
+        item.status,
+        item.description || '',
+      ]);
+      exportCsvFile('inventory-items-export.csv', ITEM_CSV_HEADERS, rows);
+      setFeedback({ type: 'success', text: `Exported ${rows.length} item(s) to CSV` });
     } catch (err: any) {
       setFeedback({ type: 'error', text: err?.message || 'Failed to export CSV' });
     } finally {
       setExporting(false);
     }
   };
+
+  const inventoryCsvConfig = useMemo(
+    () =>
+      buildInventoryCsvConfig({
+        existingItems: items,
+        unitsList: companyUnits.map((u) => u.code || u.name).filter(Boolean),
+        itemClassesList: companyItemClasses.map((c) => c.name).filter(Boolean),
+        vendorsList,
+        defaultCurrency: companyDefaultCurrency || 'KES',
+        onCreateItem: (payload) => itemMasterService.create(payload),
+      }),
+    [items, companyUnits, companyItemClasses, vendorsList, companyDefaultCurrency]
+  );
 
   // Open Create Modal
   const handleOpenCreateModal = () => {
@@ -752,6 +788,16 @@ export const InventoryMasterPage: React.FC = () => {
               <Download className="size-4" />
               {exporting ? 'Exporting...' : 'Export CSV'}
             </Button>
+            {canCreateItem && (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setImportModalOpen(true)}
+              >
+                <Upload className="size-4" />
+                Import CSV
+              </Button>
+            )}
             {canCreateItem && (
               <Button
                 type="button"
@@ -1630,6 +1676,19 @@ export const InventoryMasterPage: React.FC = () => {
           </div>
         </DialogContent>
       </Dialog>
+
+      <CsvImportModal
+        open={importModalOpen}
+        onOpenChange={setImportModalOpen}
+        config={inventoryCsvConfig}
+        onComplete={async (res) => {
+          await fetchData(false);
+          setFeedback({
+            type: res.failed > 0 && res.imported === 0 ? 'error' : 'success',
+            text: `CSV Import: ${res.imported} imported, ${res.failed} failed`,
+          });
+        }}
+      />
     </PageFrame>
   );
 };

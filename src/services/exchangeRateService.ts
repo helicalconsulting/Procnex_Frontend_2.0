@@ -91,7 +91,6 @@ export const exchangeRateService = {
 
   async syncXeRates(payload?: {
     xeApiKey?: string;
-    xeAccountId?: string;
     saveCredentials?: boolean;
   }): Promise<LiveExchangeRateData> {
     return apiRequest<LiveExchangeRateData>('/exchange-rates/xe/sync', {

@@ -40,6 +40,9 @@ import {
 import { Input } from '../../components/ui/input';
 import { EmptyState, MetricCard, PageFrame, PageLead } from '../../components/ui/product';
 import { TableSkeleton } from '../../components/shared/Skeleton';
+import { CsvImportModal } from '../../components/shared/CsvImportModal';
+import { exportCsvFile } from '../../utils/csv';
+import { buildVendorsCsvConfig, VENDOR_CSV_HEADERS } from '../../utils/moduleCsvConfigs';
 import { cn } from '../../lib/utils';
 import '../../components/shared/ColumnCustomizer.css';
 import './VendorsPage.css';
@@ -281,6 +284,7 @@ export default function VendorsPage() {
   const [categoryFilter, setCategoryFilter] = useState('');
   const [view, setView] = useState<'table' | 'card'>('table');
   const [currentPage, setCurrentPage] = useState(1);
+  const [importModalOpen, setImportModalOpen] = useState(false);
 
   useEffect(() => {
     const q = searchParams.get('search') || searchParams.get('q');
@@ -762,6 +766,31 @@ export default function VendorsPage() {
     }
   }, [editingVendor, isVendorLimitReached, summary.active, maxVendorsAllowed, fName, fEmail, fPhone, fCountryCode, fContact, fCategory, fCategoryId, fLocation, fWebsite, fMobileAccess, detailVendor, closeFormModal, reload, queryClient]);
 
+  const handleExportVendorsCsv = useCallback(() => {
+    const rows = displayVendors.map((v) => [
+      v.name,
+      v.email,
+      v.phone === '—' ? '' : v.phone,
+      v.contactPerson === '—' ? '' : v.contactPerson,
+      v.category || '',
+      v.location === '—' ? '' : v.location,
+      v.website === '—' ? '' : v.website,
+      v.isMobileAccessEnabled ? 'Yes' : 'No',
+    ]);
+    exportCsvFile('vendors-export.csv', VENDOR_CSV_HEADERS, rows);
+    setPageMsg(`Exported ${rows.length} vendor(s) to CSV.`);
+  }, [displayVendors]);
+
+  const vendorsCsvConfig = useMemo(
+    () =>
+      buildVendorsCsvConfig({
+        existingVendors: vendors,
+        categoriesList: categories.filter((c) => c?.isActive !== false).map((c) => ({ id: c.id, name: c.name })),
+        onCreateVendor: (payload) => vendorService.create(payload),
+      }),
+    [vendors, categories]
+  );
+
   const openDeleteModal = useCallback((vendor: VendorTableRow) => {
     setDeleteTarget(vendor);
     setDeleteError(null);
@@ -835,6 +864,25 @@ export default function VendorsPage() {
               <Users size={15} className="text-primary shrink-0" />
               <span>Active Vendors: {summary.active} / {maxVendorsAllowed} Limit</span>
             </div>
+
+            <Button
+              type="button"
+              variant="outline"
+              onClick={handleExportVendorsCsv}
+            >
+              <Download size={15} /> Export CSV
+            </Button>
+
+            {isSuperAdmin && (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setImportModalOpen(true)}
+                disabled={isVendorLimitReached}
+              >
+                <Upload size={15} /> Import CSV
+              </Button>
+            )}
 
             {isSuperAdmin && (
               <Button
@@ -2435,6 +2483,17 @@ export default function VendorsPage() {
           </div>
         </div>
       )}
+
+      <CsvImportModal
+        open={importModalOpen}
+        onOpenChange={setImportModalOpen}
+        config={vendorsCsvConfig}
+        onComplete={async (res) => {
+          reload();
+          queryClient.invalidateQueries({ queryKey: ['svc'] });
+          setPageMsg(`CSV Import: ${res.imported} imported, ${res.failed} failed`);
+        }}
+      />
     </PageFrame>
   );
 }

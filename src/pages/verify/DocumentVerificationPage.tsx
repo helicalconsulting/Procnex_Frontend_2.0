@@ -93,6 +93,8 @@ export default function DocumentVerificationPage() {
       if (paramType) query.set('type', paramType);
       if (paramCc) query.set('cc', paramCc);
       if (paramCn) query.set('cn', paramCn);
+      const urlCur = searchParams.get('cur') || searchParams.get('currency') || '';
+      if (urlCur) query.set('cur', urlCur);
 
       const res = await fetch(`${baseUrl}/verify?${query.toString()}`);
       if (res.ok) {

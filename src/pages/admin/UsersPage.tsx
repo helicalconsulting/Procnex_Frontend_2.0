@@ -15,12 +15,15 @@ import {
   Plus, Search, Eye, Edit3, Trash2, Users, Shield, UserCheck, UserX,
   ChevronLeft, ChevronRight, X, UserPlus, Mail, Phone, Building2,
   Zap, LayoutList, LayoutGrid, CheckSquare, Smartphone, Clock,
-  ShoppingCart, CheckCircle2, ArrowRight, ArrowLeft, Upload, FileText,
+  ShoppingCart, CheckCircle2, ArrowRight, ArrowLeft, Upload, Download, FileText,
   BarChart3, GitBranch, ClipboardList, History, Award, Wallet, LayoutDashboard, Check
 } from 'lucide-react';
 import ColumnCustomizer from '../../components/shared/ColumnCustomizer';
 import { MessageStrip, inferMessageType } from '../../components/shared/MessageStrip';
 import { TableSkeleton } from '../../components/shared/Skeleton';
+import { CsvImportModal } from '../../components/shared/CsvImportModal';
+import { exportCsvFile } from '../../utils/csv';
+import { buildUsersCsvConfig, USER_CSV_HEADERS } from '../../utils/moduleCsvConfigs';
 import { getPaginationPages } from '../../components/shared/TablePagination';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
@@ -313,6 +316,7 @@ export default function UsersPage() {
   const [view, setView] = useState<'table' | 'card'>('table');
   const [currentPage, setCurrentPage] = useState(1);
   const [showModal, setShowModal] = useState(false);
+  const [importModalOpen, setImportModalOpen] = useState(false);
   const [pageMsg, setPageMsg] = useState<string | null>(null);
 
   const [createModalError, setCreateModalError] = useState<string | null>(null);
@@ -337,8 +341,10 @@ export default function UsersPage() {
   const [sapToast, setSapToast] = useState<{
     visible: boolean;
     userName: string;
+    userEmail?: string;
     userId: string;
     selectedWidgets: string[];
+    passwordSetupEmailSent?: boolean;
   } | null>(null);
   const [widgetSaving, setWidgetSaving] = useState(false);
   const [widgetError, setWidgetError] = useState('');
@@ -610,7 +616,7 @@ export default function UsersPage() {
   const handleCreateUser = useCallback(async () => {
     const roleName = selectedUserType === 'rfq' ? newPosition : newRole;
 
-    if (actionLoading || !hasPermission('User Management', 'canCreate') || !selectedUserType || !newFullName.trim() || !newUsername.trim() || newPassword.length < 8 || !newEmail.trim() || !newDepartment.trim()) return;
+    if (actionLoading || !hasPermission('User Management', 'canCreate') || !selectedUserType || !newFullName.trim() || !newUsername.trim() || (newPassword && newPassword.length < 8) || !newEmail.trim() || !newDepartment.trim()) return;
     if (isNewEmailInvalid) {
       setCreateModalError('Please enter a complete valid email address (e.g. user@domain.com)');
       return;
@@ -635,7 +641,7 @@ export default function UsersPage() {
         fullName: newFullName.trim(),
         username: newUsername.trim(),
         email: newEmail.trim(),
-        password: newPassword,
+        ...(newPassword ? { password: newPassword } : {}),
         phone: newPhone.trim() ? `${newCountryCode}${newPhone.trim()}` : undefined,
         department: newDepartment.trim(),
         branchId: lockedBranchId || newBranchId || undefined,
@@ -659,11 +665,18 @@ export default function UsersPage() {
 
       // Configure widgets after the user has been created.
       setWidgetError('');
+      setPageMsg(
+        created.passwordSetupEmailSent === false
+          ? `User "${created.fullName}" created, but the password setup email could not be sent to ${created.email}.`
+          : `User "${created.fullName}" created. A password setup email has been sent to ${created.email}.`
+      );
       setSapToast({
         visible: true,
         userName: created.fullName,
+        userEmail: created.email,
         userId: created.id,
         selectedWidgets: [],
+        passwordSetupEmailSent: created.passwordSetupEmailSent,
       });
 
     } catch (err) {
@@ -678,6 +691,33 @@ export default function UsersPage() {
     newPhone, newCountryCode, newRole, newDepartment, newPosition, docAadhaar, docPan, docOffer,
     newMobileAccess, userCompanyCode, reload, actionLoading, hasPermission, isNewEmailInvalid,
   ]);
+
+  const handleExportUsersCsv = useCallback(() => {
+    const rows = users.map((u) => [
+      u.fullName,
+      u.username,
+      u.email,
+      u.phone === '—' ? '' : u.phone,
+      u.apiRoleName || u.role,
+      u.department || '',
+      u.userType || 'WORKFLOW',
+      u.mobileAccess ? 'Yes' : 'No',
+    ]);
+    exportCsvFile('users-export.csv', USER_CSV_HEADERS, rows);
+    setPageMsg(`Exported ${rows.length} user(s) to CSV.`);
+  }, [users]);
+
+  const usersCsvConfig = useMemo(
+    () =>
+      buildUsersCsvConfig({
+        existingUsers: users,
+        rolesList: positionRoleOptions,
+        departmentsList: departments.map((d) => d.name).filter(Boolean),
+        companyCode: userCompanyCode,
+        onCreateUser: (payload) => adminService.createUser(payload),
+      }),
+    [users, positionRoleOptions, departments, userCompanyCode]
+  );
 
   const openViewUser = useCallback((user: MockUser) => { setViewUser(user); }, []);
 
@@ -812,7 +852,7 @@ export default function UsersPage() {
   const canCreateUser =
     newFullName.trim() &&
     newUsername.trim() &&
-    newPassword.length >= 8 &&
+    (!newPassword || newPassword.length >= 8) &&
     !isNewEmailInvalid &&
     selectedUserType !== null &&
     newEmail.trim() &&
@@ -823,7 +863,7 @@ export default function UsersPage() {
     const missing: string[] = [];
     if (!newFullName.trim()) missing.push('Full name');
     if (!newUsername.trim()) missing.push('Username');
-    if (newPassword.length < 8) missing.push('Password (minimum 8 characters)');
+    if (newPassword && newPassword.length < 8) missing.push('Password (minimum 8 characters)');
     if (!newEmail.trim()) {
       missing.push('Email');
     } else if (isNewEmailInvalid) {
@@ -888,6 +928,25 @@ export default function UsersPage() {
                 <Users size={16} />
                 <span>Active Users: {effectiveCompanyActiveUsers} / {maxUsersAllowed} Limit</span>
               </div>
+            )}
+
+            <Button
+              type="button"
+              variant="outline"
+              onClick={handleExportUsersCsv}
+            >
+              <Download size={15} /> Export CSV
+            </Button>
+
+            {hasPermission('User Management', 'canCreate') && (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setImportModalOpen(true)}
+                disabled={isUserLimitReached}
+              >
+                <Upload size={15} /> Import CSV
+              </Button>
             )}
 
             <Button
@@ -1411,14 +1470,16 @@ export default function UsersPage() {
                       <Input id="users-newUsername" disabled={actionLoading} className="users-modal__input" type="text" placeholder="e.g. rahul.sharma" required value={newUsername} onChange={(e) => setNewUsername(e.target.value)} />
                     </div>
                     <div className="users-modal__field">
-                      <label htmlFor="users-newPassword" className="users-modal__label">Password <span className="users-required" aria-hidden="true">*</span></label>
+                      <label htmlFor="users-newPassword" className="users-modal__label">Password (Optional)</label>
                       <Input id="users-newPassword" disabled={actionLoading}
                         className={`users-modal__input ${newPassword && newPassword.length < 8 ? 'users-modal__input--invalid' : ''}`}
-                        autoComplete="new-password" minLength={8} type="password" placeholder="Min 8 characters" required value={newPassword}
+                        autoComplete="new-password" minLength={8} type="password" placeholder="Leave blank — user sets via email" value={newPassword}
                         onChange={(e) => setNewPassword(e.target.value)}
                       />
-                      {newPassword && newPassword.length < 8 && (
+                      {newPassword && newPassword.length < 8 ? (
                         <p className="users-modal__field-hint">Password must be at least 8 characters ({newPassword.length}/8)</p>
+                      ) : (
+                        <p className="users-modal__field-hint">A welcome email with a link to set their own password will be sent.</p>
                       )}
                     </div>
                   </div>
@@ -1779,6 +1840,23 @@ export default function UsersPage() {
             </DialogHeader>
 
             <div className="p-6 max-h-[60vh] overflow-y-auto space-y-4">
+              {sapToast.userEmail && (
+                <div
+                  className={
+                    sapToast.passwordSetupEmailSent === false
+                      ? 'flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-200'
+                      : 'flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-800 dark:text-emerald-200'
+                  }
+                  role="status"
+                >
+                  <Mail size={14} className="shrink-0" />
+                  <span>
+                    {sapToast.passwordSetupEmailSent === false
+                      ? `User created, but password setup email could not be sent to ${sapToast.userEmail}.`
+                      : `Password setup email sent to ${sapToast.userEmail} to set their login credentials.`}
+                  </span>
+                </div>
+              )}
               {widgetError && <MessageStrip type="error">{widgetError}</MessageStrip>}
               <div className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
                 Available Widgets
@@ -1873,6 +1951,16 @@ export default function UsersPage() {
         </div>
       )}
 
+      <CsvImportModal
+        open={importModalOpen}
+        onOpenChange={setImportModalOpen}
+        config={usersCsvConfig}
+        onComplete={async (res) => {
+          await forceRefresh();
+          await refreshUserQuota();
+          setPageMsg(`CSV Import: ${res.imported} imported, ${res.failed} failed.`);
+        }}
+      />
     </PageFrame>
   );
 }

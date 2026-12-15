@@ -703,6 +703,46 @@ export function CurrencyProvider({ children }: CurrencyProviderProps) {
     return unsubscribe;
   }, [isAuthenticated, setExchangeRateMode, setCompanyDefaultCurrency, refreshManualRates, fetchRates]);
 
+  const findManualRateInList = useCallback(
+    (list: DocumentExchangeRateRecord[], f: string, t: string): number | null => {
+      const valid = list.filter((r) => r.exchangeRate > 0);
+      // Prefer document-type-level defaults (!documentId) before document-specific overrides
+      const ordered = [
+        ...valid.filter((r) => !r.documentId),
+        ...valid.filter((r) => Boolean(r.documentId)),
+      ];
+
+      for (const rec of ordered) {
+        const mFrom = rec.fromCurrency.trim().toUpperCase();
+        const mTo = rec.toCurrency.trim().toUpperCase();
+        if (mFrom === f && mTo === t) return rec.exchangeRate;
+        if (mFrom === t && mTo === f) {
+          return Math.round((1 / rec.exchangeRate) * 1000000) / 1000000;
+        }
+      }
+
+      // Cross-rate via common target currency (e.g. USD -> KES & EUR -> KES => USD -> EUR)
+      const toTarget = new Map<string, { target: string; rate: number }>();
+      for (const rec of ordered) {
+        const key = rec.fromCurrency.trim().toUpperCase();
+        if (!toTarget.has(key)) {
+          toTarget.set(key, {
+            target: rec.toCurrency.trim().toUpperCase(),
+            rate: rec.exchangeRate,
+          });
+        }
+      }
+      const fromEntry = toTarget.get(f);
+      const toEntry = toTarget.get(t);
+      if (fromEntry && toEntry && fromEntry.target === toEntry.target && toEntry.rate > 0) {
+        return Math.round((fromEntry.rate / toEntry.rate) * 1000000) / 1000000;
+      }
+
+      return null;
+    },
+    []
+  );
+
   const getExchangeRate = useCallback(
     (
       from: string,
@@ -715,49 +755,36 @@ export function CurrencyProvider({ children }: CurrencyProviderProps) {
         return { rate: 1, source: exchangeRateMode === 'MANUAL' ? 'manual' : 'xe.com' };
       }
 
-      if (exchangeRateMode === 'MANUAL' && docContext?.documentType) {
-        const docType = docContext.documentType.trim().toUpperCase();
-        const typeRates = manualDocumentRates.filter((r) => r.documentType === docType && r.exchangeRate > 0);
+      if (exchangeRateMode === 'MANUAL') {
+        if (docContext?.documentType) {
+          const docType = docContext.documentType.trim().toUpperCase();
+          const typeRates = manualDocumentRates.filter((r) => r.documentType === docType && r.exchangeRate > 0);
 
-        // 1. Specific document override if documentId is provided
-        if (docContext.documentId) {
-          const docId = docContext.documentId.trim();
-          const exactDoc = typeRates.find((r) => r.documentId === docId);
-          if (exactDoc) {
-            const mFrom = exactDoc.fromCurrency.trim().toUpperCase();
-            const mTo = exactDoc.toCurrency.trim().toUpperCase();
-            if (mFrom === f && mTo === t) return { rate: exactDoc.exchangeRate, source: 'manual' };
-            if (mFrom === t && mTo === f) {
-              return { rate: Math.round((1 / exactDoc.exchangeRate) * 1000000) / 1000000, source: 'manual' };
+          // 1. Specific document override if documentId is provided
+          if (docContext.documentId) {
+            const docId = docContext.documentId.trim();
+            const exactDoc = typeRates.find((r) => r.documentId === docId);
+            if (exactDoc) {
+              const mFrom = exactDoc.fromCurrency.trim().toUpperCase();
+              const mTo = exactDoc.toCurrency.trim().toUpperCase();
+              if (mFrom === f && mTo === t) return { rate: exactDoc.exchangeRate, source: 'manual' };
+              if (mFrom === t && mTo === f) {
+                return { rate: Math.round((1 / exactDoc.exchangeRate) * 1000000) / 1000000, source: 'manual' };
+              }
             }
           }
-        }
 
-        // 2. Document-type-level manual rate (applies to ALL documents of this type)
-        for (const rec of typeRates) {
-          const mFrom = rec.fromCurrency.trim().toUpperCase();
-          const mTo = rec.toCurrency.trim().toUpperCase();
-          if (mFrom === f && mTo === t) return { rate: rec.exchangeRate, source: 'manual' };
-          if (mFrom === t && mTo === f) {
-            return { rate: Math.round((1 / rec.exchangeRate) * 1000000) / 1000000, source: 'manual' };
+          // 2. Document-type-level manual rate (or cross-rate within this documentType)
+          const typeMatch = findManualRateInList(typeRates, f, t);
+          if (typeMatch !== null) {
+            return { rate: typeMatch, source: 'manual' };
           }
         }
 
-        // 3. Cross-rate via common target currency (e.g. USD -> KES & EUR -> KES => USD -> EUR)
-        const toTarget = new Map<string, { target: string; rate: number }>();
-        for (const rec of typeRates) {
-          toTarget.set(rec.fromCurrency.trim().toUpperCase(), {
-            target: rec.toCurrency.trim().toUpperCase(),
-            rate: rec.exchangeRate,
-          });
-        }
-        const fromEntry = toTarget.get(f);
-        const toEntry = toTarget.get(t);
-        if (fromEntry && toEntry && fromEntry.target === toEntry.target && toEntry.rate > 0) {
-          return {
-            rate: Math.round((fromEntry.rate / toEntry.rate) * 1000000) / 1000000,
-            source: 'manual',
-          };
+        // 3. Fallback across all saved manual rates (for generic convert() calls or unconfigured docTypes)
+        const globalManualMatch = findManualRateInList(manualDocumentRates, f, t);
+        if (globalManualMatch !== null) {
+          return { rate: globalManualMatch, source: 'manual' };
         }
       }
 
@@ -775,7 +802,7 @@ export function CurrencyProvider({ children }: CurrencyProviderProps) {
       }
       return { rate: 1, source: 'fallback' };
     },
-    [exchangeRateMode, manualDocumentRates, rates, rateSource]
+    [exchangeRateMode, manualDocumentRates, rates, rateSource, findManualRateInList]
   );
 
   const convert = useCallback(

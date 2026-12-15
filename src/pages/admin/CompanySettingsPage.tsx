@@ -2,7 +2,7 @@ import LandingTable, { type LandingColumn } from '../../components/shared/Landin
 import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import { useServiceData } from '../../hooks/useServiceData';
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
-import { companySettingsService, ALLOWED_CONTRACT_UPLOAD_EXTENSIONS, type Department, type Category, type Unit, type Position, type Warehouse, type PaymentTerm, type CompanyProfile, type EmailTemplate, type RequiredDocument, type DocumentTemplate, type ContractTemplate, type FormFieldConfig, type CompanyLov, type FlexiFieldValidationRules, type SequenceSetting, type ItemClass, type SupplierClass } from '../../services/companySettingsService';
+import { companySettingsService, ALLOWED_CONTRACT_UPLOAD_EXTENSIONS, type Department, type Category, type Unit, type Position, type Warehouse, type PaymentTerm, type CompanyProfile, type EmailTemplate, type RequiredDocument, type DocumentTemplate, type ContractTemplate, type FormFieldConfig, type CompanyLov, type FlexiFieldValidationRules, type SequenceSetting, type ItemClass, type SupplierClass, type PasscodeLevel } from '../../services/companySettingsService';
 import {
   DEFAULT_FLEXI_ALLOWED_FILE_TYPES,
   DEFAULT_FLEXI_MAX_FILE_SIZE_MB,
@@ -15,7 +15,7 @@ import {
   Save, Settings, Trash2, Ruler, Users, CreditCard, Mail, Phone, FileText, RotateCcw, Clock,
   Palette, Image, FileSignature, Eye, Upload, Loader2, ArrowRight, ArrowLeft, Sparkles, AlertTriangle, CheckCircle2, Info, FileCheck, Globe, Hash,
   Lock, Unlock, ShieldCheck, Key, EyeOff, Check, Copy, Send, RefreshCw, Wallet, Boxes, Truck,
-  Columns, Maximize2, Minimize2, ExternalLink,
+  Columns, Maximize2, Minimize2, ExternalLink, ArrowRightLeft,
 } from 'lucide-react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { useLanguage } from '../../context/LanguageContext';
@@ -38,7 +38,10 @@ import { sequenceErrors, sequencePreview, SEQUENCE_TYPES } from '../../component
 import { SerializationWorkspace } from '../../components/admin/company-settings/SerializationWorkspace';
 import { BudgetLogicWorkspace } from '../../components/admin/company-settings/BudgetLogicWorkspace';
 import { FormLovManager } from '../../components/admin/company-settings/FormLovManager';
+import { FormFieldShiftDialog } from '../../components/admin/company-settings/FormFieldShiftDialog';
+import { EditFlexiFieldDialog } from '../../components/admin/company-settings/EditFlexiFieldDialog';
 import { BranchSettingsPermissionsModal } from '../../components/admin/company-settings/BranchSettingsPermissionsModal';
+import { PasscodesRepositorySection } from '../../components/admin/company-settings/PasscodesRepositorySection';
 import {
   BRANCH_SETTING_FLAG_DEFS,
   hasAnyBranchSettingFlag,
@@ -1268,6 +1271,10 @@ export default function CompanySettingsPage() {
     );
   });
 
+  const hasRoleSettingsView =
+    hasPermission('Company Settings', 'canView') || hasPermission('Company Settings', 'canCreate');
+  const hasRoleSettingsCreate = hasPermission('Company Settings', 'canCreate');
+
   const [branchFlags, setBranchFlags] = useState<BranchSettingsFlagsMap>(() =>
     resolveBranchSettingsFlags(user?.branchSettingsFlags)
   );
@@ -1279,7 +1286,7 @@ export default function CompanySettingsPage() {
       setBranchFlagsLoaded(true);
       return;
     }
-    if (!isBranchAdmin) {
+    if (!isBranchAdmin && !hasRoleSettingsView) {
       setBranchFlagsLoaded(true);
       return;
     }
@@ -1298,32 +1305,36 @@ export default function CompanySettingsPage() {
     return () => {
       cancelled = true;
     };
-  }, [isSuperAdmin, isBranchAdmin]);
+  }, [isSuperAdmin, isBranchAdmin, hasRoleSettingsView]);
+
+  const hasAnyFlag = hasAnyBranchSettingFlag(branchFlags);
+  const roleFallbackAllTabs = hasRoleSettingsView && !isBranchAdmin && !hasAnyFlag;
 
   const hasFlag = useCallback(
     (flagKey: BranchSettingFlagKey): boolean => {
-      if (isSuperAdmin) return true;
+      if (isSuperAdmin || roleFallbackAllTabs) return true;
       return Boolean(branchFlags[flagKey]);
     },
-    [isSuperAdmin, branchFlags]
+    [isSuperAdmin, roleFallbackAllTabs, branchFlags]
   );
 
   const canAccessCompanySettings =
-    isSuperAdmin || (isBranchAdmin && hasAnyBranchSettingFlag(branchFlags));
+    isSuperAdmin || (isBranchAdmin && hasAnyFlag) || hasRoleSettingsView;
 
   const visibleTabs = useMemo(() => {
-    if (isSuperAdmin) return TABS;
+    if (isSuperAdmin || roleFallbackAllTabs) return TABS;
     return TABS.filter((tab) =>
       BRANCH_SETTING_FLAG_DEFS.some((def) => def.tab === tab.key && branchFlags[def.key] === true)
     );
-  }, [isSuperAdmin, branchFlags]);
+  }, [isSuperAdmin, roleFallbackAllTabs, branchFlags]);
 
   const visibleDetailTabs = useMemo(
     () => visibleTabs.map(({ key, label, icon }) => ({ id: key, label, icon })),
     [visibleTabs]
   );
 
-  const hasCreatePermission = canAccessCompanySettings;
+  const hasCreatePermission =
+    isSuperAdmin || (isBranchAdmin && hasAnyFlag) || hasRoleSettingsCreate;
   const [viewOnlyBypass, setViewOnlyBypass] = useState(false);
   const canCreateSettings = canAccessCompanySettings && !viewOnlyBypass;
   const noPermissionTitle = "Super Admin has not allowed this action. You do not have permission to modify company settings.";
@@ -1331,6 +1342,7 @@ export default function CompanySettingsPage() {
 
   // Passcode & Access control check
   const [isPasscodeProtected, setIsPasscodeProtected] = useState<boolean>(false);
+  const [applicablePasscodeLevel, setApplicablePasscodeLevel] = useState<PasscodeLevel | 'LEGACY' | null>(null);
   const [isUnlocked, setIsUnlocked] = useState<boolean>(false);
   const [checkingPasscodeStatus, setCheckingPasscodeStatus] = useState<boolean>(true);
 
@@ -1739,12 +1751,6 @@ export default function CompanySettingsPage() {
 
   useEffect(() => {
     if (!isSuperAdmin && !branchFlagsLoaded) return;
-    if (!hasFlag('general.access_password')) {
-      setIsUnlocked(true);
-      setIsPasscodeProtected(false);
-      setCheckingPasscodeStatus(false);
-      return;
-    }
 
     let isMounted = true;
     (async () => {
@@ -1753,6 +1759,7 @@ export default function CompanySettingsPage() {
         const res = await companySettingsService.getSettingsPasswordStatus();
         if (!isMounted) return;
         setIsPasscodeProtected(res.isPasswordProtected);
+        setApplicablePasscodeLevel(res.applicableLevel ?? null);
         if (res.isPasswordProtected) {
           setIsUnlocked(false);
         } else {
@@ -3429,6 +3436,8 @@ export default function CompanySettingsPage() {
 
   // ── Form selection & Custom Flexi Fields state ──
   const [selectedFormKey, setSelectedFormKey] = useState<string | null>(null);
+  const [shiftDialogOpen, setShiftDialogOpen] = useState(false);
+  const [editingFlexiField, setEditingFlexiField] = useState<FormFieldConfig | null>(null);
   const [formCustomFields, setFormCustomFields] = useState<FormFieldConfig[]>([]);
   const [formFieldsLoading, setFormFieldsLoading] = useState(false);
   const [editingFieldId, setEditingFieldId] = useState<string | null>(null);
@@ -3536,6 +3545,7 @@ export default function CompanySettingsPage() {
   };
 
   const AVAILABLE_FORMS = [
+    { key: 'all', label: 'All Forms (Common Fields)' },
     { key: 'vendor_onboarding', label: 'Vendor Onboarding Form' },
     { key: 'rfq_information', label: 'RFQ Information Form' },
     { key: 'purchase_requisition', label: 'Purchase Requisition (PR)' },
@@ -3549,7 +3559,7 @@ export default function CompanySettingsPage() {
   const fetchFormFields = useCallback(async (formKey: string) => {
     setFormFieldsLoading(true);
     try {
-      const fields = await companySettingsService.listFormFieldConfigs(formKey);
+      const fields = await companySettingsService.listFormFieldConfigs(formKey, { includeCommon: false });
       const customOnly = fields.filter((f) => f.sectionKey === 'custom_fields' || f.fieldKey.startsWith('cf_'));
       setFormCustomFields(customOnly);
     } catch {
@@ -3566,31 +3576,7 @@ export default function CompanySettingsPage() {
   }, [fetchFormFields, resetFlexiFieldBuilder]);
 
   const handleEditFormField = useCallback((field: FormFieldConfig) => {
-    const rules = field.validationRules || {};
-    setEditingFieldId(field.id || null);
-    setNewFieldName(field.label);
-    setNewFieldType(field.fieldType);
-    setNewFieldRequired(field.fieldType === 'checkbox' ? rules.required === true : rules.required !== false);
-    setDropdownOptions(Array.isArray(field.options) ? [...field.options] : []);
-    setNewOptionInput('');
-    setValMinLength(rules.minLength !== undefined ? String(rules.minLength) : '');
-    setValMaxLength(rules.maxLength !== undefined ? String(rules.maxLength) : '');
-    setValAllowSpaces(rules.allowSpaces !== false);
-    setValAllowDecimal(Boolean(rules.allowDecimal));
-    setValDecimalPlaces(rules.decimalPlaces !== undefined ? String(rules.decimalPlaces) : '2');
-    setValDateRule(rules.dateRule || 'any');
-    setValMinDate(rules.minDate || '');
-    setValMaxDate(rules.maxDate || '');
-    setValMinSelections(rules.minSelections !== undefined ? String(rules.minSelections) : '');
-    setValMaxSelections(rules.maxSelections !== undefined ? String(rules.maxSelections) : '');
-    setValAllowedFileTypes(
-      rules.allowedFileTypes && rules.allowedFileTypes.length > 0
-        ? [...rules.allowedFileTypes]
-        : [...DEFAULT_FLEXI_ALLOWED_FILE_TYPES]
-    );
-    setValMaxFileSizeMb(
-      rules.maxFileSizeMb !== undefined ? String(rules.maxFileSizeMb) : String(DEFAULT_FLEXI_MAX_FILE_SIZE_MB)
-    );
+    setEditingFlexiField(field);
   }, []);
 
   const handleAddCustomField = useCallback(async () => {
@@ -4673,119 +4659,28 @@ export default function CompanySettingsPage() {
       {activeTab === 'general' && (
         <div className="cs-tab-panel settings-general-grid">
           {(hasPendingChange || hasTimeLimitChanges || hasPortalNameChange) && <div className="settings-general-save" role="status"><span>Unsaved general settings</span><Button type="button" variant="outline" onClick={handleCurrencyCancel} disabled={savingCurrency}>Discard Changes</Button><Button type="button" onClick={handleSaveGeneralSettings} disabled={savingCurrency || (pendingInvitationExpiry !== null && pendingInvitationExpiry < 1) || (pendingResubmissionDeadline !== null && pendingResubmissionDeadline < 1)}><Save size={16}/>{savingCurrency ? 'Saving…' : 'Save General Settings'}</Button></div>}
-          {/* ── Company Settings Passcode Security ── */}
-          {hasFlag('general.access_password') && (
-          <div className="cs-section-card">
-            <div className="cs-section-header">
-              <div className="cs-section-header__left">
-                <h2><Lock size={17} /> Company Settings Access Passcode</h2>
-                <p>Restrict access to the Company Settings tab with a security passcode. Anyone visiting this tab will be prompted for the passcode.</p>
-              </div>
-            </div>
-            <div className="cs-section-body">
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 16 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                  <div style={{
-                    width: 42,
-                    height: 42,
-                    borderRadius: '50%',
-                    background: isPasscodeProtected ? 'rgba(16, 185, 129, 0.12)' : 'rgba(245, 158, 11, 0.12)',
-                    border: isPasscodeProtected ? '1px solid #10b981' : '1px solid #f59e0b',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    color: isPasscodeProtected ? '#10b981' : '#f59e0b',
-                  }}>
-                    {isPasscodeProtected ? <ShieldCheck size={22} /> : <Lock size={22} />}
-                  </div>
-                  <div>
-                    <div style={{ fontWeight: 700, fontSize: 16, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: 8 }}>
-                      Status: {isPasscodeProtected ? 'Passcode Protection Active' : 'Passcode Not Set (Open Access)'}
-                    </div>
-                    <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 2 }}>
-                      {isPasscodeProtected
-                        ? 'Company Settings is secured. Passcode is required every time you visit this tab.'
-                        : 'Set a security passcode to lock Company Settings tab from unauthorized access.'}
-                    </div>
-                  </div>
-                </div>
-
-                <div style={{ display: 'flex', gap: 10 }}>
-                  {isPasscodeProtected ? (
-                    <>
-                      <Button className="settings-action" variant="outline" size="default"
-                        type="button"
-                        onClick={() => {
-                          setIsUnlocked(false);
-                          setViewOnlyBypass(false);
-                          setPageMsg('Company Settings locked.');
-                        }}
-                      >
-                        <Lock size={15} />
-                        Lock Now
-                      </Button>
-                      <Button className="settings-action" variant="outline" size="default"
-                        type="button"
-                        disabled={!canCreateSettings}
-                        style={disabledActionStyle}
-                        title={!canCreateSettings ? noPermissionTitle : undefined}
-                        onClick={() => {
-                          if (!canCreateSettings) return;
-                          setPasscodeModalMode('change');
-                          setPasscodeError(null);
-                          setPasscodeCurrent('');
-                          setPasscodeNew('');
-                          setPasscodeConfirm('');
-                          setShowPasscodeModal(true);
-                        }}
-
-                      >
-                        <Key size={15} />
-                        Change Passcode
-                      </Button>
-                      <Button className="settings-action" variant="destructive" size="default"
-                        type="button"
-                        disabled={!canCreateSettings}
-                        style={disabledActionStyle}
-                        title={!canCreateSettings ? noPermissionTitle : undefined}
-                        onClick={() => {
-                          if (!canCreateSettings) return;
-                          setPasscodeModalMode('remove');
-                          setPasscodeError(null);
-                          setPasscodeCurrent('');
-                          setShowPasscodeModal(true);
-                        }}
-
-                      >
-                        <Unlock size={15} />
-                        Disable Passcode
-                      </Button>
-                    </>
-                  ) : (
-                    <Button className="settings-action" variant="default" size="default"
-                      type="button"
-                      disabled={!canCreateSettings}
-                      style={disabledActionStyle}
-                      title={!canCreateSettings ? noPermissionTitle : undefined}
-                      onClick={() => {
-                        if (!canCreateSettings) return;
-                        setPasscodeModalMode('set');
-                        setPasscodeError(null);
-                        setPasscodeCurrent('');
-                        setPasscodeNew('');
-                        setPasscodeConfirm('');
-                        setShowPasscodeModal(true);
-                      }}
-
-                    >
-                      <Lock size={15} />
-                      Set Security Passcode
-                    </Button>
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
+          {/* ── Company Settings Multi-Level Passwords Repository (Super Admin Only) ── */}
+          {isSuperAdmin && (
+            <PasscodesRepositorySection
+              canEdit={canCreateSettings}
+              isPasscodeProtected={isPasscodeProtected}
+              applicableLevel={applicablePasscodeLevel}
+              onLockNow={() => {
+                setIsUnlocked(false);
+                setViewOnlyBypass(false);
+                setPageMsg('Company Settings locked.');
+              }}
+              onStatusChanged={async () => {
+                try {
+                  const res = await companySettingsService.getSettingsPasswordStatus();
+                  setIsPasscodeProtected(res.isPasswordProtected);
+                  setApplicablePasscodeLevel(res.applicableLevel ?? null);
+                } catch {
+                  // ignore
+                }
+              }}
+              onNotify={(msg) => setPageMsg(msg)}
+            />
           )}
 
           {hasFlag('general.currency_exchange') && (
@@ -6276,11 +6171,19 @@ export default function CompanySettingsPage() {
         <div className="cs-tab-panel cs-mandatory-section">
           {/* ── Form Selector ── */}
           <div className="cs-section-card">
-            <div className="cs-section-header">
+            <div className="cs-section-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
               <div className="cs-section-header__left">
                 <h2><FileText size={17} /> Forms Settings</h2>
                 <p>Select a form or data entry page below to configure its custom flexi fields and settings.</p>
               </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setShiftDialogOpen(true)}
+              >
+                <ArrowRightLeft size={14} /> Shift Fields Between Forms
+              </Button>
             </div>
             <div className="cs-section-body">
               <div className="cs-form-selector" style={{ marginBottom: 24 }}>
@@ -6588,40 +6491,6 @@ export default function CompanySettingsPage() {
                               : 'Add the selectable options for this dropdown'}
                           </span>
                         </div>
-                        {lovs.length > 0 && (
-                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-                            <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-secondary, #64748b)' }}>
-                              Load from LOV:
-                            </span>
-                            <Select
-                              aria-label="Load options from LOV"
-                              value=""
-                              onChange={(e) => {
-                                const selectedLov = lovs.find((l) => l.id === e.target.value);
-                                if (!selectedLov) return;
-                                setDropdownOptions((prev) => {
-                                  const seen = new Set(prev.map((v) => v.toLowerCase()));
-                                  const next = [...prev];
-                                  for (const val of selectedLov.values) {
-                                    if (!seen.has(val.toLowerCase())) {
-                                      seen.add(val.toLowerCase());
-                                      next.push(val);
-                                    }
-                                  }
-                                  return next;
-                                });
-                              }}
-                              style={{ width: 220 }}
-                            >
-                              <option value="">-- Select LOV (e.g. Colors) --</option>
-                              {lovs.map((lov) => (
-                                <option key={lov.id} value={lov.id}>
-                                  {lov.name} ({lov.values.length})
-                                </option>
-                              ))}
-                            </Select>
-                          </div>
-                        )}
                         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                           <Input
                             type="text"
@@ -6925,6 +6794,30 @@ export default function CompanySettingsPage() {
             loading={lovsLoading}
             onRefresh={fetchLovs}
             onMessage={setPageMsg}
+          />
+
+          <FormFieldShiftDialog
+            open={shiftDialogOpen}
+            onOpenChange={setShiftDialogOpen}
+            forms={AVAILABLE_FORMS}
+            initialTargetFormKey={selectedFormKey}
+            onShifted={async (targetFormKey, summary) => {
+              setSelectedFormKey(targetFormKey);
+              await fetchFormFields(targetFormKey);
+              setPageMsg(summary);
+            }}
+          />
+
+          <EditFlexiFieldDialog
+            field={editingFlexiField}
+            open={Boolean(editingFlexiField)}
+            onOpenChange={(open) => {
+              if (!open) setEditingFlexiField(null);
+            }}
+            onSaved={async () => {
+              if (selectedFormKey) await fetchFormFields(selectedFormKey);
+              setPageMsg('Flexi field updated successfully!');
+            }}
           />
         </div>
       )}
