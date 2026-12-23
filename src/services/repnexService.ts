@@ -27,6 +27,8 @@ export interface RepnexQueryResult {
   columns?: string[] | null;
   rows_returned?: number | null;
   execution_time_ms?: number | null;
+  total_latency_ms?: number | null;
+  cached?: boolean;
   summary?: string | null;
   insights?: string | string[] | null;
   suggestions?: string[] | null;
@@ -67,13 +69,19 @@ export const repnexService = {
    * Sends a natural-language analytics question to Procnex's backend /api/ai/query.
    * Tenant (companyId/tenantId) and user attribution are derived strictly from the server-side JWT.
    */
-  async askQuery(question: string, sessionId?: string): Promise<RepnexQueryResult> {
+  async askQuery(
+    question: string,
+    sessionId?: string,
+    options?: { refresh?: boolean }
+  ): Promise<RepnexQueryResult> {
     return apiRequest<RepnexQueryResult>('/ai/query', {
       method: 'POST',
       timeoutMs: 60000,
+      cacheTtlMs: 0,
       body: JSON.stringify({
         question,
         ...(sessionId ? { sessionId } : {}),
+        ...(options?.refresh ? { refresh: true } : {}),
       }),
     });
   },

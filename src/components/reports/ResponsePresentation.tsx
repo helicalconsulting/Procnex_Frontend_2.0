@@ -344,6 +344,16 @@ export const ResponsePresentation: React.FC<ResponsePresentationProps> = ({
     URL.revokeObjectURL(url);
   };
 
+  const handleExportJson = () => {
+    const blob = new Blob([JSON.stringify(filteredRows, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `repnex-report-${Date.now()}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   const renderChart = (height = 320, dark = false) => {
     const textColor = dark ? '#cbd5e1' : '#475569';
     const gridColor = dark ? '#334155' : '#e2e8f0';
@@ -674,6 +684,17 @@ export const ResponsePresentation: React.FC<ResponsePresentationProps> = ({
                           </button>
                         ))}
                       </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setXAxis(defaultXAxis);
+                          setYAxis(defaultYAxis);
+                          setChartType('bar');
+                        }}
+                        className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-50 transition"
+                      >
+                        Reset Axes
+                      </button>
                     </div>
 
                     {/* X & Y Axis Dropdowns + Drag-and-Drop Zones */}
@@ -1183,7 +1204,7 @@ export const ResponsePresentation: React.FC<ResponsePresentationProps> = ({
                 <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">
                   Save &amp; Export
                 </div>
-                <div className="grid grid-cols-3 gap-1.5">
+                <div className="grid grid-cols-2 gap-1.5">
                   <button
                     type="button"
                     onClick={handleExportCsv}
@@ -1197,6 +1218,13 @@ export const ResponsePresentation: React.FC<ResponsePresentationProps> = ({
                     className="flex flex-col items-center gap-1 rounded-lg border border-slate-200 py-2 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
                   >
                     <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600" /> Excel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleExportJson}
+                    className="flex flex-col items-center gap-1 rounded-lg border border-slate-200 py-2 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    <Code2 className="h-3.5 w-3.5 text-blue-600" /> JSON
                   </button>
                   <button
                     type="button"

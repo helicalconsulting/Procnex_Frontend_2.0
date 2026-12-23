@@ -18,7 +18,19 @@ import {
   ThumbsUp,
   Minus,
   ThumbsDown,
+  Zap,
+  Maximize2,
 } from 'lucide-react';
+import {
+  ResponsiveContainer,
+  BarChart,
+  Bar,
+  Cell,
+  XAxis,
+  YAxis,
+  Tooltip,
+  CartesianGrid,
+} from 'recharts';
 import {
   repnexService,
   type ChatMessage,
@@ -50,11 +62,98 @@ function createSessionId(): string {
   return `repnex-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+const MINI_CHART_COLORS = ['#2563eb', '#0ea5e9', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899'];
+const CHAT_STORAGE_KEY = 'procnex-repnex-chat-v1';
+
+function buildInlinePreview(result: RepnexQueryResult): {
+  chartData: Array<{ name: string; value: number }>;
+  xLabel: string;
+  yLabel: string;
+  total: number;
+  topLabel: string;
+} | null {
+  const rows = Array.isArray(result.rows) ? result.rows : [];
+  if (rows.length === 0) return null;
+
+  const cols = (Array.isArray(result.columns) && result.columns.length > 0
+    ? result.columns
+    : Object.keys(rows[0])
+  ).filter((c) => {
+    const l = c.toLowerCase();
+    if (l === '_id' || l === 'id' || l.endsWith('_id')) return false;
+    const sample = rows.find((r) => r[c] !== null && r[c] !== undefined)?.[c];
+    if (typeof sample === 'string' && /^[a-f0-9]{24}$/i.test(sample.trim())) return false;
+    return true;
+  });
+
+  if (cols.length === 0) return null;
+
+  const numericCol = cols.find((c) => {
+    const sample = rows.slice(0, 20).map((r) => r[c]).filter((v) => v !== null && v !== undefined && v !== '');
+    return sample.length > 0 && sample.every((v) => typeof v === 'number' && Number.isFinite(v));
+  });
+
+  const dimCols = cols.filter((c) => c !== numericCol);
+  let xCol = dimCols[0] || cols[0];
+  let bestUniq = Infinity;
+  for (const c of dimCols) {
+    const uniq = new Set(rows.map((r) => String(r[c] ?? ''))).size;
+    if (uniq >= 2 && uniq <= 12 && uniq < bestUniq) {
+      xCol = c;
+      bestUniq = uniq;
+    }
+  }
+
+  const groups = new Map<string, number>();
+  for (const r of rows) {
+    const rawKey = r[xCol];
+    const key = rawKey === null || rawKey === undefined || rawKey === '' ? 'Unspecified' : String(rawKey).slice(0, 22);
+    const val = numericCol ? Number(r[numericCol]) || 0 : 1;
+    groups.set(key, (groups.get(key) || 0) + val);
+  }
+
+  const chartData = Array.from(groups.entries())
+    .map(([name, value]) => ({ name, value: Number(value.toFixed(2)) }))
+    .sort((a, b) => b.value - a.value)
+    .slice(0, 8);
+
+  if (chartData.length === 0) return null;
+  const total = chartData.reduce((s, d) => s + d.value, 0);
+  const top = chartData[0];
+  const topPct = total > 0 ? ((top.value / total) * 100).toFixed(0) : '0';
+
+  return {
+    chartData,
+    xLabel: xCol,
+    yLabel: numericCol || 'Records',
+    total,
+    topLabel: `${top.name} (${topPct}%)`,
+  };
+}
+
+function formatLatency(ms?: number | null): string {
+  if (typeof ms !== 'number' || !Number.isFinite(ms)) return '';
+  return ms >= 1000 ? `${(ms / 1000).toFixed(2)}s` : `${Math.round(ms)} ms`;
+}
+
+function loadSavedMessages(): ChatMessage[] {
+  try {
+    const raw = window.sessionStorage.getItem(CHAT_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map((m) => ({ ...m, animate: false }));
+  } catch {
+    return [];
+  }
+}
+
 export const RepnexAiAnalytics: React.FC = () => {
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [messages, setMessages] = useState<ChatMessage[]>(() => loadSavedMessages());
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [loadingStepIdx, setLoadingStepIdx] = useState(0);
+  const [elapsedMs, setElapsedMs] = useState(0);
   const [sessionId, setSessionId] = useState<string>(() => createSessionId());
 
   const [usage, setUsage] = useState<RepnexUsageResult | null>(null);
@@ -76,19 +175,37 @@ export const RepnexAiAnalytics: React.FC = () => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, loading]);
 
-  // Cycle live progress steps while waiting for Repnex response
+  // Persist active chat across tab switches inside Procnex
+  useEffect(() => {
+    try {
+      const compact = messages.slice(-20).map((m) => ({ ...m, animate: false }));
+      window.sessionStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(compact));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [messages]);
+
+  // Cycle live progress steps + elapsed timer while waiting for Repnex response
   useEffect(() => {
     if (!loading) {
       setLoadingStepIdx(0);
+      setElapsedMs(0);
       return;
     }
-    const timer = window.setInterval(() => {
+    const started = Date.now();
+    const stepTimer = window.setInterval(() => {
       setLoadingStepIdx((prev) => (prev < LOADING_STEPS.length - 1 ? prev + 1 : prev));
     }, 1100);
-    return () => window.clearInterval(timer);
+    const clockTimer = window.setInterval(() => {
+      setElapsedMs(Date.now() - started);
+    }, 100);
+    return () => {
+      window.clearInterval(stepTimer);
+      window.clearInterval(clockTimer);
+    };
   }, [loading]);
 
-  const handleSend = async (questionText?: string) => {
+  const handleSend = async (questionText?: string, opts?: { refresh?: boolean }) => {
     const question = (questionText ?? input).trim();
     if (!question || loading) return;
 
@@ -105,7 +222,7 @@ export const RepnexAiAnalytics: React.FC = () => {
     setLoading(true);
 
     try {
-      const result = await repnexService.askQuery(question, sessionId);
+      const result = await repnexService.askQuery(question, sessionId, opts);
       if (result.session_id) {
         setSessionId(result.session_id);
       }
@@ -182,6 +299,11 @@ export const RepnexAiAnalytics: React.FC = () => {
     setSessionId(createSessionId());
     setCollapsedSummaryIds({});
     setExpandedQueryIds({});
+    try {
+      window.sessionStorage.removeItem(CHAT_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
   };
 
   const handleCopySummary = async (msg: ChatMessage) => {
@@ -445,18 +567,103 @@ export const RepnexAiAnalytics: React.FC = () => {
                         </div>
 
                         {hasRows && (
-                          <button
-                            type="button"
-                            onClick={() => setPresentationMsg(msg)}
-                            className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-blue-700 transition"
-                          >
-                            <BarChart3 className="h-3.5 w-3.5" />
-                            Visual Representation
-                          </button>
+                          <div className="flex items-center gap-1.5">
+                            {msg.question && (
+                              <button
+                                type="button"
+                                onClick={() => void handleSend(msg.question, { refresh: true })}
+                                disabled={loading}
+                                title="Bypass cache and fetch fresh live data"
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 transition"
+                              >
+                                <RefreshCw className="h-3.5 w-3.5" />
+                                Refresh
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => setPresentationMsg(msg)}
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-blue-700 transition"
+                            >
+                              <BarChart3 className="h-3.5 w-3.5" />
+                              Visual Representation
+                            </button>
+                          </div>
                         )}
                       </div>
                     </div>
                   )}
+
+                  {/* Inline Live Visual Preview Card (KPI strip + Mini Recharts Bar Chart) */}
+                  {hasRows && (() => {
+                    const preview = buildInlinePreview(result);
+                    if (!preview) return null;
+                    return (
+                      <div className="stream-reveal-2 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <div className="text-[11px] font-bold uppercase tracking-wider text-blue-600">
+                              Instant Visual Preview
+                            </div>
+                            <div className="text-xs text-slate-500">
+                              {preview.yLabel} by <span className="font-medium text-slate-700">{preview.xLabel}</span>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setPresentationMsg(msg)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-blue-700 hover:bg-blue-100 transition"
+                          >
+                            <Maximize2 className="h-3 w-3" />
+                            Full Explorer
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-3 gap-2.5">
+                          <div className="rounded-xl border border-slate-100 bg-slate-50/70 px-3 py-2">
+                            <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Records</div>
+                            <div className="text-sm font-bold text-slate-900">{result.rows?.length ?? 0}</div>
+                          </div>
+                          <div className="rounded-xl border border-slate-100 bg-slate-50/70 px-3 py-2">
+                            <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                              Total {preview.yLabel}
+                            </div>
+                            <div className="text-sm font-bold text-slate-900 truncate">
+                              {preview.total.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+                            </div>
+                          </div>
+                          <div className="rounded-xl border border-slate-100 bg-slate-50/70 px-3 py-2 min-w-0">
+                            <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Top Segment</div>
+                            <div className="text-xs font-bold text-slate-900 truncate" title={preview.topLabel}>
+                              {preview.topLabel}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="h-44 w-full">
+                          <ResponsiveContainer width="100%" height="100%">
+                            <BarChart data={preview.chartData} margin={{ top: 6, right: 8, left: -12, bottom: 4 }}>
+                              <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                              <XAxis dataKey="name" tick={{ fill: '#64748b', fontSize: 10 }} interval={0} />
+                              <YAxis tick={{ fill: '#64748b', fontSize: 10 }} />
+                              <Tooltip
+                                contentStyle={{
+                                  borderRadius: '10px',
+                                  borderColor: '#e2e8f0',
+                                  fontSize: '12px',
+                                }}
+                              />
+                              <Bar dataKey="value" name={preview.yLabel} radius={[5, 5, 0, 0]}>
+                                {preview.chartData.map((_, idx) => (
+                                  <Cell key={idx} fill={MINI_CHART_COLORS[idx % MINI_CHART_COLORS.length]} />
+                                ))}
+                              </Bar>
+                            </BarChart>
+                          </ResponsiveContainer>
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   {/* Collapsible Query Execution Pill */}
                   {(sqlText || typeof result.rows_returned === 'number') && (
@@ -472,9 +679,14 @@ export const RepnexAiAnalytics: React.FC = () => {
                               • {result.rows_returned} rows
                             </span>
                           )}
-                          {typeof result.execution_time_ms === 'number' && (
+                          {(typeof result.total_latency_ms === 'number' || typeof result.execution_time_ms === 'number') && (
                             <span className="text-slate-400">
-                              • {Math.round(result.execution_time_ms)} ms
+                              • {formatLatency(result.total_latency_ms ?? result.execution_time_ms)}
+                            </span>
+                          )}
+                          {result.cached && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                              <Zap className="h-2.5 w-2.5" /> Cached
                             </span>
                           )}
                         </div>
@@ -570,6 +782,9 @@ export const RepnexAiAnalytics: React.FC = () => {
                 </div>
                 <span className="text-xs font-semibold text-slate-700">
                   {LOADING_STEPS[loadingStepIdx]}...
+                </span>
+                <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-mono font-semibold text-slate-500">
+                  {(elapsedMs / 1000).toFixed(1)}s
                 </span>
               </div>
               <div className="mt-2 flex flex-wrap gap-1.5">
