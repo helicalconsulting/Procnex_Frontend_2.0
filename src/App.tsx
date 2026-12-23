@@ -43,6 +43,7 @@ const NotificationsPage = lazy(
 const AuditTrailPage = lazy(() => import("./pages/audit/AuditTrailPage"));
 const VendorDashboard = lazy(() => import("./pages/vendor/VendorDashboard"));
 const VendorRFQsPage = lazy(() => import("./pages/vendor/VendorRFQsPage"));
+const VendorCustomTenderPage = lazy(() => import("./pages/vendor/VendorCustomTenderPage"));
 const VendorQuotationsPage = lazy(
   () => import("./pages/vendor/VendorQuotationsPage"),
 );
@@ -192,6 +193,10 @@ export default function App() {
                     <Route path="/auth/magic" element={page(VendorMagicLinkPage)} />
 
                     {/* Vendor Portal Routes — Multi-Tenant Isolated */}
+                    {/* Branded Custom Tender Link (Invited Vendors Only) */}
+                    <Route path="/v/:companyCode/tender/:slug" element={page(VendorCustomTenderPage)} />
+                    <Route path="/tender/:companyCode/:slug" element={page(VendorCustomTenderPage)} />
+
                     <Route element={<ProtectedRoute requireVendor />}>
                       <Route element={<AppLayout />}>
                         {/* Company Code Prefix Routes (/v/:companyCode/*) */}
@@ -346,6 +351,9 @@ export default function App() {
                         </Route>
                       </Route>
                     </Route>
+
+                    {/* Root-level Custom Tender Slug URL (e.g. srm.procnex.com/britain-2026 — multi-tenant, invited vendors only) */}
+                    <Route path="/:slug" element={page(VendorCustomTenderPage)} />
 
                     {/* Catch-all → redirect to dashboard */}
                     <Route path="*" element={<Navigate to="/dashboard" replace />} />

@@ -16,6 +16,7 @@ import {
   Save,
   Send,
   Upload,
+  Download,
   Paperclip,
   X,
   Landmark,
@@ -61,6 +62,9 @@ import { MetricCard, PageFrame, PageLead } from '../../components/ui/product';
 import { cn } from '../../lib/utils';
 import ActionSendingOverlay from '../../components/shared/ActionSendingOverlay';
 import { DataEntryFlexiFields, normalizeFlexiFieldList, validateDataEntryFlexiFields, type FlexiFieldEntry } from '../../components/shared/DataEntryFlexiFields';
+import { CsvImportModal } from '../../components/shared/CsvImportModal';
+import { exportCsvFile } from '../../utils/csv';
+import { buildPaymentVouchersCsvConfig, VOUCHER_CSV_HEADERS } from '../../utils/moduleCsvConfigs';
 import './CreatePaymentVoucherPage.css';
 
 interface VendorOption {
@@ -142,6 +146,80 @@ export default function CreatePaymentVoucherPage() {
   // Vouchers list for management table with live approval status integration
   const [vouchersList, setVouchersList] = useState<Payment[]>([]);
   const [vouchersLoading, setVouchersLoading] = useState(true);
+  const [importModalOpen, setImportModalOpen] = useState(false);
+  const [csvVendors, setCsvVendors] = useState<Array<{ id: string; name: string }>>([]);
+
+  useEffect(() => {
+    if (!importModalOpen) return;
+    vendorService
+      .list()
+      .then((list) => setCsvVendors(list.map((v) => ({ id: String(v.id), name: v.name })).filter((v) => v.name)))
+      .catch(() => {});
+  }, [importModalOpen]);
+
+  const handleExportVouchersCsv = useCallback(() => {
+    const rows = vouchersList.map((p) => {
+      const anyP = p as any;
+      const vendorVal = p.vendor || anyP.vendorName || '';
+      const invRefVal = p.invoiceRef === '—' ? '' : p.invoiceRef || '';
+      const dateRaw = p.paidAt || anyP.scheduledAt || anyP.createdAt || '';
+      const dateVal = dateRaw ? String(dateRaw).slice(0, 10) : '';
+      return [
+        vendorVal,
+        invRefVal,
+        p.amount ?? 0,
+        anyP.currency || companyDefaultCurrency || 'KES',
+        p.method || anyP.paymentMethod || '',
+        dateVal,
+        p.bankName || anyP.bankDetails?.bankName || '',
+        p.accountNumber || anyP.bankDetails?.accountNumber || '',
+        p.ifscCode || anyP.bankDetails?.ifscCode || '',
+        p.beneficiaryName || anyP.bankDetails?.beneficiaryName || vendorVal,
+        p.status || 'DRAFT',
+        p.remarks || anyP.comments || '',
+      ];
+    });
+    exportCsvFile('payment-vouchers-export.csv', VOUCHER_CSV_HEADERS, rows);
+    setSuccessMsg(`Exported ${rows.length} payment voucher(s) to CSV.`);
+  }, [vouchersList, companyDefaultCurrency]);
+
+  const voucherCsvConfig = useMemo(
+    () =>
+      buildPaymentVouchersCsvConfig({
+        existingVoucherNumbers: vouchersList.map((p) => p.paymentId || '').filter(Boolean),
+        vendorsList: csvVendors,
+        defaultCurrency: companyDefaultCurrency || 'KES',
+        onCreateVoucher: async (row) => {
+          const seq = await companySettingsService.generateNextSequence('PAYMENT_VOUCHER').catch(() => null);
+          const generatedNumber = seq?.formatted || undefined;
+          return apiRequest('/payments', {
+            method: 'POST',
+            body: JSON.stringify({
+              paymentNumber: generatedNumber,
+              vendorId: row.vendorId || undefined,
+              vendorName: row.vendorName,
+              invoiceRef: row.invoiceRef || undefined,
+              subtotal: row.amount,
+              taxPercent: 0,
+              taxAmount: 0,
+              grossAmount: row.amount,
+              tdsAmount: 0,
+              amount: row.amount,
+              currency: row.currency,
+              method: row.method,
+              scheduledAt: row.scheduledAt || new Date().toISOString().slice(0, 10),
+              bankName: row.bankName || undefined,
+              accountNumber: row.accountNumber || undefined,
+              ifscCode: row.ifscCode || undefined,
+              beneficiaryName: row.beneficiaryName || undefined,
+              status: row.status || 'DRAFT',
+              comments: row.comments || 'Migrated via CSV import',
+            }),
+          });
+        },
+      }),
+    [vouchersList, csvVendors, companyDefaultCurrency]
+  );
 
   const fetchVouchersData = useCallback(async () => {
     try {
@@ -1754,13 +1832,23 @@ export default function CreatePaymentVoucherPage() {
           title="Payment Voucher Entry & Management"
           description="Manage payment vouchers, bank disbursement entries and approval statuses"
           actions={
-            <Button
-              onClick={handleStartNewVoucher}
-              disabled={!canCreateVoucher}
-              title={!canCreateVoucher ? 'You do not have permission to create payment vouchers.' : 'Create new Voucher'}
-            >
-              <Plus /> New Voucher
-            </Button>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <Button type="button" variant="outline" onClick={handleExportVouchersCsv}>
+                <Download className="size-4" /> Export CSV
+              </Button>
+              {canCreateVoucher && (
+                <Button type="button" variant="outline" onClick={() => setImportModalOpen(true)}>
+                  <Upload className="size-4" /> Import CSV
+                </Button>
+              )}
+              <Button
+                onClick={handleStartNewVoucher}
+                disabled={!canCreateVoucher}
+                title={!canCreateVoucher ? 'You do not have permission to create payment vouchers.' : 'Create new Voucher'}
+              >
+                <Plus /> New Voucher
+              </Button>
+            </div>
           }
         />
 
@@ -2148,6 +2236,20 @@ export default function CreatePaymentVoucherPage() {
             initialDocIndex={viewerIndex}
           />
         )}
+
+        <CsvImportModal
+          open={importModalOpen}
+          onOpenChange={setImportModalOpen}
+          config={voucherCsvConfig}
+          onComplete={async (res) => {
+            await fetchVouchersData();
+            if (res.failed > 0 && res.imported === 0) {
+              setErrorMsg(`CSV Import: ${res.imported} imported, ${res.failed} failed`);
+            } else {
+              setSuccessMsg(`CSV Import: ${res.imported} imported, ${res.failed} failed`);
+            }
+          }}
+        />
       </PageFrame>
     );
   }
@@ -3056,6 +3158,19 @@ export default function CreatePaymentVoucherPage() {
           initialDocIndex={viewerIndex}
         />
       )}
+      <CsvImportModal
+        open={importModalOpen}
+        onOpenChange={setImportModalOpen}
+        config={voucherCsvConfig}
+        onComplete={async (res) => {
+          await fetchVouchersData();
+          if (res.failed > 0 && res.imported === 0) {
+            setErrorMsg(`CSV Import: ${res.imported} imported, ${res.failed} failed`);
+          } else {
+            setSuccessMsg(`CSV Import: ${res.imported} imported, ${res.failed} failed`);
+          }
+        }}
+      />
     </div>
   );
 }

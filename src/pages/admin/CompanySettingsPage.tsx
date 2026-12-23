@@ -40,6 +40,7 @@ import { BudgetLogicWorkspace } from '../../components/admin/company-settings/Bu
 import { FormLovManager } from '../../components/admin/company-settings/FormLovManager';
 import { FormFieldShiftDialog } from '../../components/admin/company-settings/FormFieldShiftDialog';
 import { EditFlexiFieldDialog } from '../../components/admin/company-settings/EditFlexiFieldDialog';
+import { TenderSettingsWorkspace } from '../../components/admin/company-settings/TenderSettingsWorkspace';
 import { BranchSettingsPermissionsModal } from '../../components/admin/company-settings/BranchSettingsPermissionsModal';
 import { PasscodesRepositorySection } from '../../components/admin/company-settings/PasscodesRepositorySection';
 import {
@@ -1093,7 +1094,7 @@ function textToHtml(text: string): string {
 // ─── Resolve dynamic placeholders ({YYYY} {YY} {MM} {DD}) ──────────────
 // ─── Tab Definitions ────────────────────────────────────────
 
-type TabKey = 'general' | 'branding' | 'departments' | 'warehouses' | 'forms' | 'form-documents' | 'email-templates' | 'documents-contracts' | 'doc-serialization' | 'budget-logic';
+type TabKey = 'general' | 'branding' | 'departments' | 'warehouses' | 'forms' | 'form-documents' | 'email-templates' | 'documents-contracts' | 'doc-serialization' | 'budget-logic' | 'tender-settings';
 
 interface TabDef {
   key: TabKey;
@@ -1112,12 +1113,13 @@ const TABS: TabDef[] = [
   { key: 'documents-contracts', label: 'Documents & Contracts',  icon: FileSignature },
   { key: 'doc-serialization',   label: 'Document Serialization', icon: Hash },
   { key: 'budget-logic',        label: 'Budget Settings',        icon: Wallet },
+  { key: 'tender-settings',     label: 'Tender Settings',        icon: FileText },
 ];
 
 const VALID_TABS: TabKey[] = [
   'general', 'branding', 'departments', 'warehouses', 'forms',
   'form-documents', 'email-templates', 'documents-contracts',
-  'doc-serialization', 'budget-logic'
+  'doc-serialization', 'budget-logic', 'tender-settings'
 ];
 
 const SETTINGS_DETAIL_TABS = TABS.map(({ key, label, icon }) => ({ id: key, label, icon }));
@@ -3544,8 +3546,10 @@ export default function CompanySettingsPage() {
     });
   };
 
+  const ALL_FORMS_OVERVIEW_KEY = '__all_forms__';
   const AVAILABLE_FORMS = [
-    { key: 'all', label: 'All Forms (Common Fields)' },
+    { key: ALL_FORMS_OVERVIEW_KEY, label: 'All Forms Fields' },
+    { key: 'all', label: 'Common Fields (Applies to All Forms)' },
     { key: 'vendor_onboarding', label: 'Vendor Onboarding Form' },
     { key: 'rfq_information', label: 'RFQ Information Form' },
     { key: 'purchase_requisition', label: 'Purchase Requisition (PR)' },
@@ -3559,7 +3563,10 @@ export default function CompanySettingsPage() {
   const fetchFormFields = useCallback(async (formKey: string) => {
     setFormFieldsLoading(true);
     try {
-      const fields = await companySettingsService.listFormFieldConfigs(formKey, { includeCommon: false });
+      const fields =
+        formKey === ALL_FORMS_OVERVIEW_KEY
+          ? await companySettingsService.listFormFieldConfigs()
+          : await companySettingsService.listFormFieldConfigs(formKey, { includeCommon: false });
       const customOnly = fields.filter((f) => f.sectionKey === 'custom_fields' || f.fieldKey.startsWith('cf_'));
       setFormCustomFields(customOnly);
     } catch {
@@ -6209,6 +6216,18 @@ export default function CompanySettingsPage() {
                 </div>
               ) : (
                 <div className="cs-flexi-fields-section" style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+                  {selectedFormKey === ALL_FORMS_OVERVIEW_KEY ? (
+                    <div style={{
+                      padding: '12px 16px',
+                      borderRadius: 10,
+                      background: 'rgba(var(--primary-rgb, 10, 110, 209), 0.06)',
+                      border: '1px solid rgba(var(--primary-rgb, 10, 110, 209), 0.18)',
+                      fontSize: 13,
+                      color: 'var(--text-primary, #1e293b)',
+                    }}>
+                      Showing custom flexi fields across <strong>all forms</strong>. To add a new field, select <strong>Common Fields</strong> or a specific form above.
+                    </div>
+                  ) : (
                   <div className="settings-flexi-create">
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 8 }}>
                       <h3 style={{ fontSize: 16, fontWeight: 600, margin: 0, color: 'var(--text-primary, #1e293b)' }}>
@@ -6648,6 +6667,7 @@ export default function CompanySettingsPage() {
                       </div>
                     )}
                   </div>
+                  )}
 
                   {/* ── Flexi Fields List ── */}
                   <div className="settings-flexi-list">
@@ -6688,7 +6708,26 @@ export default function CompanySettingsPage() {
                               }}
                             >
                               <div style={{ fontWeight: 500, color: 'var(--text-primary, #1e293b)' }}>
-                                {field.label}
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                                  <span>{field.label}</span>
+                                  {selectedFormKey === ALL_FORMS_OVERVIEW_KEY && (
+                                    <span
+                                      style={{
+                                        fontSize: 11,
+                                        padding: '1px 8px',
+                                        borderRadius: 10,
+                                        background: field.formKey === 'all' ? 'rgba(16, 126, 62, 0.12)' : 'var(--muted, #f1f5f9)',
+                                        color: field.formKey === 'all' ? '#107e3e' : 'var(--text-secondary, #475569)',
+                                        border: '1px solid var(--border, #e2e8f0)',
+                                        fontWeight: 600,
+                                      }}
+                                    >
+                                      {field.formKey === 'all'
+                                        ? 'Common Fields'
+                                        : AVAILABLE_FORMS.find((f) => f.key === field.formKey)?.label || field.formKey}
+                                    </span>
+                                  )}
+                                </div>
                                 <span style={{ display: 'block', fontSize: 12, color: 'var(--text-secondary, #64748b)' }}>Key: {field.fieldKey}</span>
                                 {(field.fieldType === 'dropdown' || field.fieldType === 'checkbox') && field.options && field.options.length > 0 && (
                                   <div style={{ marginTop: 4, display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' }}>
@@ -6799,8 +6838,8 @@ export default function CompanySettingsPage() {
           <FormFieldShiftDialog
             open={shiftDialogOpen}
             onOpenChange={setShiftDialogOpen}
-            forms={AVAILABLE_FORMS}
-            initialTargetFormKey={selectedFormKey}
+            forms={AVAILABLE_FORMS.filter((f) => f.key !== ALL_FORMS_OVERVIEW_KEY)}
+            initialTargetFormKey={selectedFormKey === ALL_FORMS_OVERVIEW_KEY ? null : selectedFormKey}
             onShifted={async (targetFormKey, summary) => {
               setSelectedFormKey(targetFormKey);
               await fetchFormFields(targetFormKey);
@@ -8505,6 +8544,8 @@ export default function CompanySettingsPage() {
           </div>
         </SettingsModal>
       )}
+
+      {activeTab === 'tender-settings' && <TenderSettingsWorkspace onMessage={setPageMsg} />}
 
       {/* ── Department Modal ── */}
       {showDeptModal && (

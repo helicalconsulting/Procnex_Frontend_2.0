@@ -7,7 +7,7 @@ import { rfqService, type CreateRfqPayload, type EvalCategoryDTO } from '../../s
 import { itemMasterService, type ItemMaster } from '../../services/itemMasterService';
 import { erpService, type ERPStockItem } from '../../services/erpService';
 import { vendorService } from '../../services/vendorService';
-import { companySettingsService, type Unit, type FormFieldConfig, type FlexiFieldValidationRules, type ItemClass } from '../../services/companySettingsService';
+import { companySettingsService, type Unit, type FormFieldConfig, type FlexiFieldValidationRules, type ItemClass, type CompanyTenderTemplate } from '../../services/companySettingsService';
 import {
   DEFAULT_FLEXI_ALLOWED_FILE_TYPES,
   formatFlexiValidationSummary,
@@ -38,6 +38,7 @@ import {
 import { approvalService } from '../../services/approvalService';
 import { MessageStrip } from '../../components/shared/MessageStrip';
 import { useCurrency, CurrencySelector } from '../../components/shared/CurrencyMaster';
+import { useBranding } from '../../context/BrandingContext';
 import { PageSkeleton, CardSkeleton } from '../../components/shared/Skeleton';
 import { useAuth } from '../../context/AuthContext';
 import { isL2OrHigherUser } from '../../utils/rbac';
@@ -345,6 +346,10 @@ export default function CreateRFQPage() {
       if ((rfq as any).quotationApprovalMode) setQuotationApprovalMode((rfq as any).quotationApprovalMode);
       if ((rfq as any).quotationXUserRole) setQuotationXUserRole((rfq as any).quotationXUserRole);
       setRfqMode(rfq.rfqType === 'TENDER' || rfq.rfqType === 'CUSTOM' ? 'TENDER' : 'RFQ');
+      setIsOpenToAll(Boolean((rfq as any).isOpenToAll));
+      if ((rfq as any).customSlug) {
+        setCustomSlug(String((rfq as any).customSlug));
+      }
       if (rfq.customFields && rfq.customFields.length > 0) {
         setCustomFields(rfq.customFields.map((cf: { id: string; fieldName: string; fieldType: string; required: boolean; weightage?: number }) => ({
           id: cf.id,
@@ -470,6 +475,28 @@ export default function CreateRFQPage() {
   }
 
   const { companyDefaultCurrency } = useCurrency();
+  const { profile: brandingProfile } = useBranding();
+  const [customSlug, setCustomSlug] = useState('');
+  const [isOpenToAll, setIsOpenToAll] = useState(false);
+  const [copiedTenderLink, setCopiedTenderLink] = useState(false);
+
+  const appOriginHost = useMemo(() => {
+    if (typeof window !== 'undefined' && window.location?.host) {
+      return window.location.host;
+    }
+    return 'srm.procnex.com';
+  }, []);
+
+  const normalizedCustomSlug = useMemo(
+    () =>
+      customSlug
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9-]+/g, '-')
+        .replace(/-+/g, '-')
+        .replace(/^-|-$/g, ''),
+    [customSlug]
+  );
 
   // ── Bid Security State ────────────────────────────────
   const [bidSecurityEnabled, setBidSecurityEnabled] = useState(false);
@@ -1139,6 +1166,140 @@ export default function CreateRFQPage() {
   // ── Evaluation Categories ──
   const [evalCategories, setEvalCategories] = useState<EvalCategory[]>(() => cloneCats(PREDEFINED_EVAL_CATEGORIES));
 
+  // ── Tender Templates (OCR-extracted from Company Settings) ──
+  const [tenderTemplates, setTenderTemplates] = useState<CompanyTenderTemplate[]>([]);
+  const [selectedTenderTemplateId, setSelectedTenderTemplateId] = useState<string>('');
+  const [loadingTenderTemplates, setLoadingTenderTemplates] = useState(false);
+  const tenderDefaultAppliedRef = useRef(false);
+
+  const applyTenderTemplate = useCallback(
+    (tpl: CompanyTenderTemplate, overwriteAll = false) => {
+      setSelectedTenderTemplateId(tpl.id);
+
+      const tplCats = Array.isArray(tpl.evaluationCategories) ? tpl.evaluationCategories : [];
+      if (tplCats.length > 1) {
+        setEvalCategories(
+          tplCats.map((cat, cIdx) => ({
+            id: `tender-cat-${Date.now()}-${cIdx}-${cat.name}`,
+            name: cat.name,
+            weightage: Number(cat.weightage) || 0,
+            enabled: cat.enabled ?? true,
+            expanded: false,
+            subParameters: (cat.parameters || []).map((p, pIdx) => ({
+              id: `tender-sp-${Date.now()}-${cIdx}-${pIdx}`,
+              name: p.name,
+              source: 'custom' as const,
+              enabled: p.enabled ?? true,
+              required: p.required ?? false,
+              weightage: Number(p.weightage) || 0,
+              maxScore: p.maxScore,
+              description: p.description,
+            })),
+          }))
+        );
+        return;
+      }
+
+      const bizCat = tplCats.find(
+        (c) => c.name.trim().toLowerCase() === 'business requirements'
+      );
+
+      let reqSubParams =
+        bizCat && Array.isArray(bizCat.parameters) && bizCat.parameters.length > 0
+          ? bizCat.parameters.map((p, pIdx) => ({
+              id: `tender-biz-${Date.now()}-${pIdx}`,
+              name: p.name,
+              source: 'custom' as const,
+              enabled: p.enabled ?? true,
+              required: p.required ?? true,
+              weightage: 0,
+              maxScore: p.maxScore,
+              description: p.description,
+            }))
+          : [];
+
+      if (reqSubParams.length === 0 && tpl.businessRequirements?.trim()) {
+        reqSubParams = tpl.businessRequirements
+          .split(/\r?\n/)
+          .map((line) => line.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, '').trim())
+          .filter((line) => line.length >= 3)
+          .map((line, pIdx) => ({
+            id: `tender-biz-${Date.now()}-${pIdx}`,
+            name: line,
+            source: 'custom' as const,
+            enabled: true,
+            required: true,
+            weightage: 0,
+            maxScore: undefined,
+            description: undefined,
+          }));
+      }
+
+      if (reqSubParams.length === 0) return;
+
+      setEvalCategories((prev) => {
+        const hasBiz = prev.some((c) => c.name.trim().toLowerCase() === 'business requirements');
+        if (hasBiz) {
+          return prev.map((c) => {
+            if (c.name.trim().toLowerCase() !== 'business requirements') return c;
+            const existingNames = new Set(c.subParameters.map((sp) => sp.name.trim().toLowerCase()));
+            const merged = overwriteAll
+              ? reqSubParams
+              : [
+                  ...c.subParameters,
+                  ...reqSubParams.filter((sp) => !existingNames.has(sp.name.trim().toLowerCase())),
+                ];
+            return {
+              ...c,
+              enabled: true,
+              expanded: false,
+              subParameters: merged,
+            };
+          });
+        }
+        return [
+          {
+            id: `tender-cat-biz-${Date.now()}`,
+            name: 'Business Requirements',
+            weightage: 0,
+            enabled: true,
+            expanded: false,
+            subParameters: reqSubParams,
+          },
+          ...prev,
+        ];
+      });
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (rfqMode !== 'TENDER') return;
+    let cancelled = false;
+    setLoadingTenderTemplates(true);
+    companySettingsService
+      .listTenderTemplates()
+      .then((templates) => {
+        if (cancelled) return;
+        const active = (templates || []).filter((t) => t.isActive !== false);
+        setTenderTemplates(active);
+        if (!isEditing && !tenderDefaultAppliedRef.current && active.length > 0) {
+          const def = active.find((t) => t.isDefault);
+          if (def) {
+            tenderDefaultAppliedRef.current = true;
+            applyTenderTemplate(def, false);
+          }
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLoadingTenderTemplates(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [rfqMode, isEditing, applyTenderTemplate]);
+
   const isBusinessReqs = (name: string) => name === 'Business Requirements';
 
   // ── Pure function: proportionally scale weightages to total 100% ──
@@ -1208,6 +1369,11 @@ export default function CreateRFQPage() {
       closingDate: closingDate || undefined,
       currency: companyDefaultCurrency,
       rfqType: rfqMode === 'TENDER' ? 'TENDER' : 'RFQ',
+      isOpenToAll,
+      customSlug: normalizedCustomSlug || undefined,
+      customUrl: normalizedCustomSlug
+        ? `${appOriginHost}/${normalizedCustomSlug}`
+        : undefined,
       startLevelNumber,
       rfqApprovalStartPoint: overrideStartPoint || rfqApprovalStartPoint,
       quotationApprovalMode: overrideQuotationMode || quotationApprovalMode,
@@ -1411,8 +1577,8 @@ export default function CreateRFQPage() {
       setSubmitError('Enter a title, unit, and at least one line item with quantity.');
       return;
     }
-    if (!selectedVendors.length) {
-      setSubmitError('Select at least one vendor to send invitation emails.');
+    if (!isOpenToAll && !selectedVendors.length) {
+      setSubmitError('Select at least one vendor to send invitation emails, or enable "Open to All Vendors".');
       return;
     }
     setSendingEmail(true);
@@ -1980,6 +2146,99 @@ export default function CreateRFQPage() {
         </div>
       </div>
 
+      {/* ── Custom Shareable URL (Normal RFQ & Tender) ─────── */}
+      <div className="create-rfq__card">
+        <div className="create-rfq__card-body" style={{ paddingTop: 16, paddingBottom: 16 }}>
+          <div
+            style={{
+              padding: '12px 14px',
+              borderRadius: 'var(--radius-md)',
+              background: 'rgba(16, 126, 62, 0.05)',
+              border: '1px solid rgba(16, 126, 62, 0.22)',
+            }}
+          >
+            <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)', marginBottom: 6 }}>
+              {rfqMode === 'TENDER' ? 'Custom Tender URL' : 'Custom RFQ URL'} (
+              {isOpenToAll ? 'Open to All Vendors' : 'Restricted to Selected Vendors Only'})
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  flex: '1 1 320px',
+                  borderRadius: 'var(--radius-md)',
+                  border: '1px solid var(--border)',
+                  background: 'var(--surface)',
+                  overflow: 'hidden',
+                }}
+              >
+                <span
+                  style={{
+                    padding: '8px 10px',
+                    background: 'rgba(15, 23, 42, 0.05)',
+                    borderRight: '1px solid var(--border)',
+                    fontSize: 13,
+                    fontWeight: 600,
+                    color: 'var(--text-secondary)',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  {appOriginHost}/
+                </span>
+                <input
+                  type="text"
+                  value={customSlug}
+                  onChange={(e) => setCustomSlug(e.target.value)}
+                  placeholder={rfqMode === 'TENDER' ? 'Enter tender name' : 'Enter RFQ link name'}
+                  style={{
+                    flex: 1,
+                    padding: '8px 10px',
+                    border: 'none',
+                    outline: 'none',
+                    background: 'transparent',
+                    color: 'var(--text-primary)',
+                    fontSize: 13,
+                    fontFamily: 'inherit',
+                  }}
+                />
+              </div>
+              {normalizedCustomSlug && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const shareUrl = `${window.location.origin}/${encodeURIComponent(normalizedCustomSlug)}`;
+                    navigator.clipboard?.writeText(shareUrl);
+                    setCopiedTenderLink(true);
+                    setTimeout(() => setCopiedTenderLink(false), 2000);
+                  }}
+                  style={{
+                    padding: '8px 12px',
+                    borderRadius: 'var(--radius-md)',
+                    border: '1px solid var(--border)',
+                    background: 'var(--surface)',
+                    color: 'var(--text-primary)',
+                    fontSize: 12.5,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {copiedTenderLink ? 'Copied Link!' : 'Copy Vendor Link'}
+                </button>
+              )}
+            </div>
+            {normalizedCustomSlug && (
+              <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 6 }}>
+                Shareable URL: <strong>{appOriginHost}/{normalizedCustomSlug}</strong> &middot;{' '}
+                {isOpenToAll
+                  ? 'Open to all vendors (strictly 1 submission per email ID; syncs to Vendor Portal in real-time).'
+                  : 'Multi-tenant & restricted to selected vendors only (syncs to Vendor Portal in real-time).'}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
       {/* ── Enterprise Evaluation (Tender only) ─────── */}
       {rfqMode === 'TENDER' && (
         <div className="create-rfq__card">
@@ -1991,6 +2250,82 @@ export default function CreateRFQPage() {
             </span>
           </div>
           <div className="create-rfq__card-body">
+
+            {/* ── OCR Tender Template Selector (from Company Settings) ── */}
+            <div
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                gap: 10,
+                padding: '12px 14px',
+                marginBottom: 16,
+                borderRadius: 'var(--radius-md)',
+                background: 'rgba(14, 165, 233, 0.06)',
+                border: '1px solid rgba(14, 165, 233, 0.22)',
+              }}
+            >
+              <FileText size={16} style={{ color: '#0284c7', flexShrink: 0 }} />
+              <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)' }}>
+                Tender Template (OCR):
+              </div>
+              {loadingTenderTemplates ? (
+                <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>Loading saved tender templates...</span>
+              ) : tenderTemplates.length === 0 ? (
+                <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
+                  No Tender templates saved yet. Configure them in Company Settings &rarr; Tender Settings.
+                </span>
+              ) : (
+                <>
+                  <select
+                    value={selectedTenderTemplateId}
+                    onChange={(e) => setSelectedTenderTemplateId(e.target.value)}
+                    style={{
+                      flex: '1 1 240px',
+                      maxWidth: 380,
+                      padding: '7px 10px',
+                      borderRadius: 'var(--radius-md)',
+                      border: '1px solid var(--border)',
+                      background: 'var(--surface)',
+                      color: 'var(--text-primary)',
+                      fontSize: 13,
+                      fontFamily: 'inherit',
+                    }}
+                  >
+                    <option value="">-- Select a Tender Template --</option>
+                    {tenderTemplates.map((tpl) => (
+                      <option key={tpl.id} value={tpl.id}>
+                        {tpl.name}
+                        {tpl.isDefault ? ' (Default)' : ''}
+                        {tpl.sourceFileName ? ` — ${tpl.sourceFileName}` : ''}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    disabled={!selectedTenderTemplateId}
+                    onClick={() => {
+                      const found = tenderTemplates.find((t) => t.id === selectedTenderTemplateId);
+                      if (found) applyTenderTemplate(found, true);
+                    }}
+                    style={{
+                      padding: '7px 14px',
+                      borderRadius: 'var(--radius-md)',
+                      border: 'none',
+                      background: selectedTenderTemplateId ? '#0284c7' : 'var(--border)',
+                      color: '#fff',
+                      fontSize: 13,
+                      fontWeight: 600,
+                      cursor: selectedTenderTemplateId ? 'pointer' : 'not-allowed',
+                      fontFamily: 'inherit',
+                    }}
+                  >
+                    Populate Business Requirements
+                  </button>
+                </>
+              )}
+            </div>
+
             <RfqEvaluationPanel
               categories={evalCategories}
               onChange={setEvalCategories}
@@ -2752,8 +3087,44 @@ export default function CreateRFQPage() {
             </span>
           </div>
           <div className="create-rfq__card-body">
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: 10,
+                padding: '12px 14px',
+                marginBottom: 16,
+                borderRadius: 'var(--radius-md)',
+                background: isOpenToAll ? 'rgba(10, 110, 209, 0.08)' : 'rgba(15, 23, 42, 0.03)',
+                border: isOpenToAll ? '1px solid rgba(10, 110, 209, 0.35)' : '1px solid var(--border)',
+                cursor: 'pointer',
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={isOpenToAll}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setIsOpenToAll(checked);
+                  if (checked) {
+                    setSelectedVendors([]);
+                  }
+                }}
+                style={{ marginTop: 3 }}
+              />
+              <div>
+                <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-primary)' }}>
+                  Open to All Vendors
+                </div>
+                <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', marginTop: 2 }}>
+                  Anyone with the Tender link can submit a quotation (strictly 1 submission per email ID). Registered vendors who submit will also see it in their Portal in real-time.
+                </div>
+              </div>
+            </label>
             <p style={{ fontSize: 15, color: 'var(--text-secondary)', marginBottom: 20 }}>
-              Select the vendors you want to invite for this RFQ. They will receive a notification to submit their quotation.
+              {isOpenToAll
+                ? 'Vendor selection is disabled because this RFQ is Open to All Vendors.'
+                : 'Select the vendors you want to invite for this RFQ. They will receive a notification to submit their quotation.'}
             </p>
             {vendorsLoading && <CardSkeleton count={2} />}
             {!vendorsLoading && !selectedItemClass && !supplierClass && !department && departmentVendors.length === 0 && (
@@ -2771,9 +3142,13 @@ export default function CreateRFQPage() {
                 No vendors found for {selectedItemClass ? `item class "${selectedItemClass}"` : supplierClass || department}. Update supplier class on the Vendors page or choose another supplier class.
               </p>
             )}
-            <div className="create-rfq__vendors-grid">
+            <div
+              className="create-rfq__vendors-grid"
+              aria-disabled={isOpenToAll}
+              style={isOpenToAll ? { opacity: 0.5, pointerEvents: 'none', userSelect: 'none' } : undefined}
+            >
               {departmentVendors.map((v) => {
-                const selected = selectedVendors.includes(v.id);
+                const selected = !isOpenToAll && selectedVendors.includes(v.id);
                 const isPreferred = preferredVendorOptions.some(
                   (pv) => pv.id === v.id || pv.name.toLowerCase() === v.name.toLowerCase()
                 );
@@ -2791,12 +3166,15 @@ export default function CreateRFQPage() {
                   <div
                     key={v.id}
                     className={`create-rfq__vendor-card ${selected ? 'create-rfq__vendor-card--selected' : ''}`}
-                    onClick={() => toggleVendor(v.id)}
+                    onClick={() => {
+                      if (!isOpenToAll) toggleVendor(v.id);
+                    }}
                     role="checkbox"
                     aria-checked={selected}
-                    tabIndex={0}
+                    aria-disabled={isOpenToAll}
+                    tabIndex={isOpenToAll ? -1 : 0}
                     onKeyDown={(e) => {
-                      if (e.key === ' ' || e.key === 'Enter') {
+                      if (!isOpenToAll && (e.key === ' ' || e.key === 'Enter')) {
                         e.preventDefault();
                         toggleVendor(v.id);
                       }

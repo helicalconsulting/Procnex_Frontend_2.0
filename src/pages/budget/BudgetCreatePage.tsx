@@ -32,11 +32,14 @@ import {
   Calendar,
   Sparkles,
   Settings,
+  RefreshCw,
 } from 'lucide-react';
-import { budgetApi } from '../../api/budgetApi';
+import { budgetApi, type Budget } from '../../api/budgetApi';
 import { loadBudgetLogicSettings } from '../../components/admin/company-settings/budgetLogicModel';
 import { companySettingsService } from '../../services/companySettingsService';
 import { vendorService } from '../../services/vendorService';
+import { itemMasterService, type ItemMaster } from '../../services/itemMasterService';
+import InventoryItemCombobox from '../../components/shared/InventoryItemCombobox';
 import { useCurrency } from '../../components/shared/CurrencyMaster';
 import { useAuth } from '../../context/AuthContext';
 import { PageFrame, PageLead } from '../../components/ui/product';
@@ -93,6 +96,34 @@ export default function BudgetCreatePage() {
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
+  // Created Budgets Tab State
+  const [createdBudgets, setCreatedBudgets] = useState<Budget[]>([]);
+  const [loadingBudgets, setLoadingBudgets] = useState(false);
+  const [budgetSearch, setBudgetSearch] = useState('');
+
+  const loadCreatedBudgets = async () => {
+    setLoadingBudgets(true);
+    try {
+      const res = await budgetApi.list({ limit: 100 });
+      const list = Array.isArray((res as any)?.budgets)
+        ? (res as any).budgets
+        : Array.isArray((res as any)?.items)
+        ? (res as any).items
+        : Array.isArray(res)
+        ? (res as any)
+        : [];
+      setCreatedBudgets(list);
+    } catch (err) {
+      console.error('Failed to load created budgets', err);
+    } finally {
+      setLoadingBudgets(false);
+    }
+  };
+
+  useEffect(() => {
+    loadCreatedBudgets();
+  }, []);
+
   // ── Primary 4 Wireframe Controls ──
   const [budgetLogic, setBudgetLogic] = useState<BudgetLogicType>('ITEM');
   const [budgetMode, setBudgetMode] = useState<BudgetMode>('ORIGINAL');
@@ -143,6 +174,7 @@ export default function BudgetCreatePage() {
   // Dynamic Master Data
   const [departments, setDepartments] = useState<string[]>([]);
   const [categories, setCategories] = useState<string[]>([]);
+  const [inventoryItems, setInventoryItems] = useState<ItemMaster[]>([]);
   const [vendors, setVendors] = useState<Array<{ id: string; name: string; vendorNo?: string; category?: string }>>([]);
   const [existingBudgets, setExistingBudgets] = useState<ExistingBudgetDisplay[]>([]);
   const [loadingExistingBudgets, setLoadingExistingBudgets] = useState(false);
@@ -169,14 +201,20 @@ export default function BudgetCreatePage() {
       })
       .catch((err) => console.error('Failed to load departments', err));
 
-    companySettingsService
-      .listCategories()
-      .then((cats) => {
+    Promise.all([
+      companySettingsService.listCategories().catch(() => []),
+      companySettingsService.listItemClasses(false).catch(() => []),
+    ])
+      .then(([cats, itemClasses]) => {
         if (isMounted) {
-          const names = (cats || [])
-            .filter((c) => c && c.name?.trim())
-            .map((c) => c.name.trim());
-          if (names.length > 0) setCategories(Array.from(new Set(names)));
+          const catNames = (cats || [])
+            .filter((c: any) => c && c.isActive !== false && c.name?.trim())
+            .map((c: any) => c.name.trim());
+          const clsNames = (itemClasses || [])
+            .filter((ic: any) => ic && ic.isActive !== false && ic.name?.trim())
+            .map((ic: any) => ic.name.trim());
+          const merged = Array.from(new Set([...catNames, ...clsNames]));
+          if (merged.length > 0) setCategories(merged);
         }
       })
       .catch((err) => console.error('Failed to load categories', err));
@@ -196,6 +234,15 @@ export default function BudgetCreatePage() {
         }
       })
       .catch((err) => console.error('Failed to load vendors', err));
+
+    itemMasterService
+      .list({ limit: 500 })
+      .then((res) => {
+        if (isMounted && Array.isArray(res?.items)) {
+          setInventoryItems(res.items);
+        }
+      })
+      .catch((err) => console.error('Failed to load inventory items', err));
 
     return () => {
       isMounted = false;
@@ -258,7 +305,7 @@ export default function BudgetCreatePage() {
                 currency: b.currency || companyDefaultCurrency || 'KES',
                 totalAllocated: b.totalAllocated || 0,
                 status: b.status || 'ACTIVE',
-                lines: dynamicLines.length > 0 ? dynamicLines : generateInitialLinesForLogic(logic),
+                lines: dynamicLines,
               };
             });
             setExistingBudgets(mapped);
@@ -317,12 +364,12 @@ export default function BudgetCreatePage() {
 
   // Helper to generate a clean empty line based on selected Budget Logic
   const generateInitialLinesForLogic = (logic: BudgetLogicType): DynamicBudgetLine[] => {
-    let code = 'ITM-001';
+    let code = '';
     let dimensionType: DynamicBudgetLine['dimensionType'] = undefined;
     if (logic === 'SUPPLIER') code = 'SUP-001';
     else if (logic === 'DEPARTMENT') code = 'DEP-001';
     else if (logic === 'MIX_BAG') {
-      code = 'LN-001';
+      code = '';
       dimensionType = 'ITEM';
     }
 
@@ -371,7 +418,7 @@ export default function BudgetCreatePage() {
   };
 
   // Admin password verification
-  const handleVerifyAdminPassword = (e: React.FormEvent) => {
+  const handleVerifyAdminPassword = async (e: React.FormEvent) => {
     e.preventDefault();
     setPasswordError(null);
     if (adminPasswordInput.trim().toUpperCase() !== 'ADMIN') {
@@ -381,13 +428,51 @@ export default function BudgetCreatePage() {
 
     if (!selectedBudgetForRev) return;
 
+    let loadedLines: DynamicBudgetLine[] = [];
+    try {
+      const detail: any = await budgetApi.getById(selectedBudgetForRev.id);
+      const rawLines = detail?.lines || detail?.budget?.lines || [];
+      loadedLines = rawLines.map((l: any, i: number) => {
+          let monthly: number[] = Array(12).fill(0);
+          if (l.monthlyPhasing) {
+            if (Array.isArray(l.monthlyPhasing)) {
+              monthly = l.monthlyPhasing.slice(0, 12);
+            } else if (typeof l.monthlyPhasing === 'object') {
+              const keys = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+              monthly = keys.map((k) => Number(l.monthlyPhasing[k] || l.monthlyPhasing[k.toUpperCase()] || 0));
+            }
+          } else if (l.annualAmount) {
+            const perMonth = Math.round(Number(l.annualAmount) / 12);
+            monthly = Array(12).fill(perMonth);
+            monthly[11] = Number(l.annualAmount) - perMonth * 11;
+          }
+          return {
+            lineCode: l.lineCode || `LN-${String(i + 1).padStart(3, '0')}`,
+            lineName: l.lineName || '',
+            costCenterCode: l.costCenterCode || '',
+            glAccountCode: l.glAccountCode || '',
+            spendCategory: l.spendCategory || '',
+            dimensionType: l.dimensionType || 'ITEM',
+            monthlyPhasing: monthly,
+            annualAmount: Number(l.annualAmount || 0),
+            q1Amount: Number(l.q1Amount || monthly[0] + monthly[1] + monthly[2]),
+            q2Amount: Number(l.q2Amount || monthly[3] + monthly[4] + monthly[5]),
+            q3Amount: Number(l.q3Amount || monthly[6] + monthly[7] + monthly[8]),
+            q4Amount: Number(l.q4Amount || monthly[9] + monthly[10] + monthly[11]),
+          };
+        });
+    } catch (err) {
+      console.error('Failed to load budget lines for revision', err);
+      loadedLines = selectedBudgetForRev.lines || [];
+    }
+
     // Load selected budget data
     setBudgetLogic(selectedBudgetForRev.budgetLogic);
     setBudgetCode(`${selectedBudgetForRev.budgetCode}-REV1`);
     setBudgetName(`${selectedBudgetForRev.budgetName} (Revised)`);
     setFiscalYear(selectedBudgetForRev.fiscalYear);
     setCurrency(selectedBudgetForRev.currency);
-    setLines(selectedBudgetForRev.lines);
+    if (loadedLines.length > 0) setLines(loadedLines);
     setShowPasswordModal(false);
     setSuccessMsg(`Revision mode unlocked for ${selectedBudgetForRev.budgetCode}. Existing dimensional lines and monthly phasing loaded.`);
     setTimeout(() => setSuccessMsg(null), 5000);
@@ -406,11 +491,11 @@ export default function BudgetCreatePage() {
     let code = `LN-00${nextIdx}`;
     let dimensionType: DynamicBudgetLine['dimensionType'] = undefined;
 
-    if (budgetLogic === 'ITEM') code = `ITM-00${nextIdx}`;
+    if (budgetLogic === 'ITEM') code = '';
     else if (budgetLogic === 'SUPPLIER') code = `SUP-10${nextIdx}`;
     else if (budgetLogic === 'DEPARTMENT') code = `DEP-0${nextIdx}`;
     else if (budgetLogic === 'MIX_BAG') {
-      code = `LN-00${nextIdx}`;
+      code = '';
       dimensionType = 'ITEM';
     }
 
@@ -438,28 +523,53 @@ export default function BudgetCreatePage() {
     setLines(lines.filter((_, i) => i !== idx));
   };
 
+  const resolveCategoryFromItem = (itm: ItemMaster, fallback: string) => {
+    const rawCat = (itm.productClass || itm.categoryHierarchy?.split('>')[0] || (itm as any).category || '').trim();
+    if (!rawCat) return fallback;
+    const matched = categories.find((c) => c.toLowerCase() === rawCat.toLowerCase());
+    return matched || rawCat;
+  };
+
+  const applyInventoryItemToLine = (idx: number, itm: ItemMaster) => {
+    setLines((prev) =>
+      prev.map((row, i) =>
+        i === idx
+          ? {
+              ...row,
+              lineCode: itm.itemCode || row.lineCode,
+              lineName: itm.itemName || row.lineName,
+              spendCategory: resolveCategoryFromItem(itm, row.spendCategory),
+            }
+          : row
+      )
+    );
+  };
+
   // Update a single field on a line
   const updateLineField = (idx: number, field: keyof DynamicBudgetLine, value: any) => {
-    const updated = [...lines];
-    updated[idx] = { ...updated[idx], [field]: value };
+    setLines((prev) => {
+      const updated = [...prev];
+      if (!updated[idx]) return prev;
+      updated[idx] = { ...updated[idx], [field]: value };
 
-    // Auto-split annual amount evenly across all 12 months (Jan - Dec)
-    if (field === 'annualAmount') {
-      const num = Number(value) || 0;
-      const monthly = Math.round(num / 12);
-      const newMonthly = Array(12).fill(monthly);
-      // Adjust last month to handle roundoff
-      newMonthly[11] = num - monthly * 11;
-      updated[idx].monthlyPhasing = newMonthly;
+      // Auto-split annual amount evenly across all 12 months (Jan - Dec)
+      if (field === 'annualAmount') {
+        const num = Number(value) || 0;
+        const monthly = Math.round(num / 12);
+        const newMonthly = Array(12).fill(monthly);
+        // Adjust last month to handle roundoff
+        newMonthly[11] = num - monthly * 11;
+        updated[idx].monthlyPhasing = newMonthly;
 
-      // Update quarters
-      updated[idx].q1Amount = newMonthly[0] + newMonthly[1] + newMonthly[2];
-      updated[idx].q2Amount = newMonthly[3] + newMonthly[4] + newMonthly[5];
-      updated[idx].q3Amount = newMonthly[6] + newMonthly[7] + newMonthly[8];
-      updated[idx].q4Amount = newMonthly[9] + newMonthly[10] + newMonthly[11];
-    }
+        // Update quarters
+        updated[idx].q1Amount = newMonthly[0] + newMonthly[1] + newMonthly[2];
+        updated[idx].q2Amount = newMonthly[3] + newMonthly[4] + newMonthly[5];
+        updated[idx].q3Amount = newMonthly[6] + newMonthly[7] + newMonthly[8];
+        updated[idx].q4Amount = newMonthly[9] + newMonthly[10] + newMonthly[11];
+      }
 
-    setLines(updated);
+      return updated;
+    });
   };
 
   // Update an individual month value
@@ -559,7 +669,7 @@ export default function BudgetCreatePage() {
       />
 
       {/* ── Step Progress Indicator ── */}
-      <div className="grid grid-cols-3 gap-2 p-1.5 rounded-2xl bg-muted/60 border border-border/60 text-xs font-semibold">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 p-1.5 rounded-2xl bg-muted/60 border border-border/60 text-xs font-semibold">
         <button
           type="button"
           onClick={() => setActiveStep(1)}
@@ -597,6 +707,22 @@ export default function BudgetCreatePage() {
         >
           <span className="w-5 h-5 shrink-0 rounded-full bg-primary/10 text-primary text-[11px] flex items-center justify-center font-bold">3</span>
           <span className="truncate">Rules &amp; Approvals (D, E, H)</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setActiveStep(4);
+            loadCreatedBudgets();
+          }}
+          className={`py-2.5 px-2 rounded-xl flex items-center justify-center gap-2 min-w-0 transition ${
+            activeStep === 4
+              ? 'bg-card text-foreground shadow-xs border border-border font-bold'
+              : 'text-muted-foreground hover:text-foreground'
+          }`}
+        >
+          <span className="w-5 h-5 shrink-0 rounded-full bg-primary/10 text-primary text-[11px] flex items-center justify-center font-bold">4</span>
+          <span className="truncate">Created Budgets ({createdBudgets.length})</span>
         </button>
       </div>
 
@@ -1057,76 +1183,120 @@ export default function BudgetCreatePage() {
 
                     {/* Line Code / No */}
                     <td className="px-3 py-2">
-                      <Input
-                        type="text"
-                        value={line.lineCode}
-                        onChange={(e) => updateLineField(idx, 'lineCode', e.target.value)}
-                        placeholder={
-                          budgetLogic === 'ITEM' ? 'ITM-001' :
-                          budgetLogic === 'SUPPLIER' ? 'SUP-001' :
-                          budgetLogic === 'DEPARTMENT' ? 'DEP-001' : 'LN-001'
-                        }
-                        className="h-8 text-xs font-mono font-semibold"
-                      />
+                      {effectiveDimension === 'ITEM' ? (
+                        <InventoryItemCombobox
+                          mode="code"
+                          value={line.lineCode}
+                          items={inventoryItems}
+                          placeholder="Select Item No."
+                          onChange={(val) => {
+                            updateLineField(idx, 'lineCode', val);
+                            const q = val.trim().toLowerCase();
+                            if (q) {
+                              const matched = inventoryItems.find((itm) => itm.itemCode?.toLowerCase() === q);
+                              if (matched) applyInventoryItemToLine(idx, matched);
+                            }
+                          }}
+                          onSelect={(itm) => applyInventoryItemToLine(idx, itm)}
+                        />
+                      ) : (
+                        <Input
+                          type="text"
+                          value={line.lineCode}
+                          onChange={(e) => updateLineField(idx, 'lineCode', e.target.value)}
+                          placeholder={
+                            budgetLogic === 'SUPPLIER' ? 'SUP-001' :
+                            budgetLogic === 'DEPARTMENT' ? 'DEP-001' : 'LN-001'
+                          }
+                          className="h-8 text-xs font-mono font-semibold"
+                        />
+                      )}
                     </td>
 
                     {/* Line Name with Autocomplete */}
                     <td className="px-3 py-2">
-                      <Input
-                        type="text"
-                        value={line.lineName}
-                        list={
-                          effectiveDimension === 'DEPARTMENT'
-                            ? 'budget-depts-list'
-                            : effectiveDimension === 'SUPPLIER'
-                            ? 'budget-vendors-list'
-                            : undefined
-                        }
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          updateLineField(idx, 'lineName', val);
-                          // Auto-suggest category if supplier matched from list
-                          if (effectiveDimension === 'SUPPLIER') {
-                            const found = vendors.find((v) => v.name.toLowerCase() === val.toLowerCase());
-                            if (found?.category && !line.spendCategory) {
-                              updateLineField(idx, 'spendCategory', found.category);
+                      {effectiveDimension === 'ITEM' ? (
+                        <InventoryItemCombobox
+                          mode="name"
+                          value={line.lineName}
+                          items={inventoryItems}
+                          placeholder="Select or type item..."
+                          onChange={(val) => {
+                            updateLineField(idx, 'lineName', val);
+                            const q = val.trim().toLowerCase();
+                            if (q) {
+                              const matched = inventoryItems.find((itm) => itm.itemName?.toLowerCase() === q);
+                              if (matched) applyInventoryItemToLine(idx, matched);
                             }
+                          }}
+                          onSelect={(itm) => applyInventoryItemToLine(idx, itm)}
+                        />
+                      ) : (
+                        <Input
+                          type="text"
+                          value={line.lineName}
+                          list={
+                            effectiveDimension === 'DEPARTMENT'
+                              ? 'budget-depts-list'
+                              : effectiveDimension === 'SUPPLIER'
+                              ? 'budget-vendors-list'
+                              : undefined
                           }
-                          // Auto-suggest cost center if department matched
-                          if (effectiveDimension === 'DEPARTMENT' && val.trim() && !line.costCenterCode) {
-                            const autoCc = `CC-${val.trim().toUpperCase().replace(/[^A-Z0-9]/g, '-').slice(0, 8)}`;
-                            updateLineField(idx, 'costCenterCode', autoCc);
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            updateLineField(idx, 'lineName', val);
+                            // Auto-suggest category if supplier matched from list
+                            if (effectiveDimension === 'SUPPLIER') {
+                              const found = vendors.find((v) => v.name.toLowerCase() === val.toLowerCase());
+                              if (found?.category && !line.spendCategory) {
+                                updateLineField(idx, 'spendCategory', found.category);
+                              }
+                            }
+                            // Auto-suggest cost center if department matched
+                            if (effectiveDimension === 'DEPARTMENT' && val.trim() && !line.costCenterCode) {
+                              const autoCc = `CC-${val.trim().toUpperCase().replace(/[^A-Z0-9]/g, '-').slice(0, 8)}`;
+                              updateLineField(idx, 'costCenterCode', autoCc);
+                            }
+                          }}
+                          placeholder={
+                            effectiveDimension === 'SUPPLIER'
+                              ? 'Select or type supplier name...'
+                              : effectiveDimension === 'DEPARTMENT'
+                              ? 'Select or type department...'
+                              : 'Name / Description'
                           }
-                        }}
-                        placeholder={
-                          effectiveDimension === 'ITEM'
-                            ? 'e.g. Workstations, Office Equipment...'
-                            : effectiveDimension === 'SUPPLIER'
-                            ? 'Select or type supplier name...'
-                            : effectiveDimension === 'DEPARTMENT'
-                            ? 'Select or type department...'
-                            : 'Name / Description'
-                        }
-                        className="h-8 text-xs"
-                      />
+                          className="h-8 text-xs"
+                        />
+                      )}
                     </td>
 
                     {/* Category or Cost Center */}
                     <td className="px-3 py-2">
-                      <Input
-                        type="text"
-                        value={effectiveDimension === 'DEPARTMENT' ? line.costCenterCode : line.spendCategory}
-                        list={effectiveDimension !== 'DEPARTMENT' ? 'budget-categories-list' : undefined}
-                        onChange={(e) =>
-                          updateLineField(
-                            idx,
-                            effectiveDimension === 'DEPARTMENT' ? 'costCenterCode' : 'spendCategory',
-                            e.target.value
-                          )
-                        }
-                        placeholder={effectiveDimension === 'DEPARTMENT' ? 'e.g. CC-IT-101' : 'Select or type category...'}
-                        className="h-8 text-xs"
-                      />
+                      {effectiveDimension === 'DEPARTMENT' ? (
+                        <Input
+                          type="text"
+                          value={line.costCenterCode}
+                          onChange={(e) => updateLineField(idx, 'costCenterCode', e.target.value)}
+                          placeholder="e.g. CC-IT-101"
+                          className="h-8 text-xs"
+                        />
+                      ) : (
+                        <Select
+                          value={line.spendCategory}
+                          onChange={(e) => updateLineField(idx, 'spendCategory', e.target.value)}
+                          className="h-8 text-xs"
+                        >
+                          <option value="">-- Select Category --</option>
+                          {categories.map((c) => (
+                            <option key={c} value={c}>
+                              {c}
+                            </option>
+                          ))}
+                          {line.spendCategory && !categories.includes(line.spendCategory) && (
+                            <option value={line.spendCategory}>{line.spendCategory}</option>
+                          )}
+                        </Select>
+                      )}
                     </td>
 
                     {/* Monthly Inputs (Jan to Dec) or Quarterly View */}
@@ -1285,8 +1455,7 @@ export default function BudgetCreatePage() {
                   { key: 'quotationAward', label: '2. RFQ / Quotation Award' },
                   { key: 'contractSigning', label: '3. Master Contract Signing' },
                   { key: 'purchaseOrder', label: '4. Purchase Order Issuance (Commitment)' },
-                  { key: 'goodsReceipt', label: '5. Goods Received Note (GRN)' },
-                  { key: 'purchaseInvoice', label: '6. Purchase Invoice Approval (Actual Spend)' },
+                  { key: 'purchaseInvoice', label: '5. Purchase Invoice Approval (Actual Spend)' },
                 ].map(({ key, label }) => (
                   <label key={key} className="flex items-center gap-2.5 cursor-pointer">
                     <input
@@ -1348,6 +1517,160 @@ export default function BudgetCreatePage() {
               </Button>
             </div>
           </div>
+        </Card>
+      )}
+
+      {/* ── STEP 4: CREATED BUDGETS DIRECTORY ── */}
+      {activeStep === 4 && (
+        <Card className="p-6 border-border/80 shadow-sm space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border/60 pb-4">
+            <div>
+              <h3 className="text-base font-semibold text-foreground flex items-center gap-2">
+                <Wallet className="size-4 text-primary" />
+                Created Budgets
+              </h3>
+              <p className="text-sm text-muted-foreground mt-0.5">
+                View all created budgets, real-time utilization, control levels, and open budget details.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <div className="relative">
+                <Search className="size-3.5 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
+                <Input
+                  value={budgetSearch}
+                  onChange={(e) => setBudgetSearch(e.target.value)}
+                  placeholder="Search code or name..."
+                  className="pl-8 h-9 text-xs w-56 rounded-xl"
+                />
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={loadCreatedBudgets}
+                disabled={loadingBudgets}
+                className="h-9 rounded-xl gap-1.5 text-xs"
+              >
+                <RefreshCw className={`size-3.5 ${loadingBudgets ? 'animate-spin' : ''}`} />
+                <span>Refresh</span>
+              </Button>
+            </div>
+          </div>
+
+          {loadingBudgets ? (
+            <div className="py-12 text-center text-sm text-muted-foreground">
+              Loading created budgets...
+            </div>
+          ) : (() => {
+            const q = budgetSearch.trim().toLowerCase();
+            const filtered = createdBudgets.filter((b) =>
+              !q ||
+              b.budgetCode.toLowerCase().includes(q) ||
+              b.budgetName.toLowerCase().includes(q) ||
+              (b.fiscalYear || '').toLowerCase().includes(q) ||
+              (b.status || '').toLowerCase().includes(q)
+            );
+            if (filtered.length === 0) {
+              return (
+                <div className="py-12 text-center space-y-2 border border-dashed border-border/70 rounded-xl">
+                  <p className="text-sm font-medium text-foreground">No budgets found</p>
+                  <p className="text-xs text-muted-foreground">
+                    Create a new budget in Step 1–3 or clear your search filter.
+                  </p>
+                </div>
+              );
+            }
+            return (
+              <div className="overflow-x-auto rounded-xl border border-border/70">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-muted/50 text-muted-foreground uppercase text-[11px] font-semibold border-b border-border/70">
+                    <tr>
+                      <th className="py-3 px-4">Budget Code</th>
+                      <th className="py-3 px-4">Budget Name</th>
+                      <th className="py-3 px-4">Type / FY</th>
+                      <th className="py-3 px-4">Control</th>
+                      <th className="py-3 px-4 text-right">Allocated</th>
+                      <th className="py-3 px-4 text-right">Pre-Committed</th>
+                      <th className="py-3 px-4 text-right">Committed</th>
+                      <th className="py-3 px-4 text-right">Actual</th>
+                      <th className="py-3 px-4 text-right">Available</th>
+                      <th className="py-3 px-4">Status</th>
+                      <th className="py-3 px-4 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border/60">
+                    {filtered.map((b) => (
+                      <tr
+                        key={b.id}
+                        className="hover:bg-muted/30 transition-colors cursor-pointer"
+                        onClick={() => navigate(`/procurement/budgets/${b.id}`)}
+                      >
+                        <td className="py-3 px-4 font-mono font-semibold text-primary whitespace-nowrap">
+                          {b.budgetCode}
+                        </td>
+                        <td className="py-3 px-4 font-medium text-foreground">
+                          {b.budgetName}
+                        </td>
+                        <td className="py-3 px-4 text-muted-foreground whitespace-nowrap">
+                          {b.budgetType} · {b.fiscalYear}
+                        </td>
+                        <td className="py-3 px-4 whitespace-nowrap">
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            b.controlLevel === 'HARD_STOP'
+                              ? 'bg-red-500/10 text-red-500 border border-red-500/20'
+                              : 'bg-amber-500/10 text-amber-500 border border-amber-500/20'
+                          }`}>
+                            {b.controlLevel}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono whitespace-nowrap">
+                          {b.currency} {Number(b.totalAllocated || 0).toLocaleString()}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono text-amber-500 whitespace-nowrap">
+                          {b.currency} {Number(b.totalPreCommitted || 0).toLocaleString()}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono text-blue-500 whitespace-nowrap">
+                          {b.currency} {Number(b.totalCommitted || 0).toLocaleString()}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono text-emerald-500 whitespace-nowrap">
+                          {b.currency} {Number(b.totalActualSpent || 0).toLocaleString()}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono font-bold text-foreground whitespace-nowrap">
+                          {b.currency} {Number(b.totalAvailable || 0).toLocaleString()}
+                        </td>
+                        <td className="py-3 px-4 whitespace-nowrap">
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            b.status === 'ACTIVE' || b.status === 'APPROVED'
+                              ? 'bg-emerald-500/10 text-emerald-500 border border-emerald-500/20'
+                              : b.status === 'FROZEN'
+                              ? 'bg-sky-500/10 text-sky-500 border border-sky-500/20'
+                              : 'bg-muted text-muted-foreground border border-border'
+                          }`}>
+                            {b.status}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="h-7 px-2.5 text-[11px] rounded-lg gap-1"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              navigate(`/procurement/budgets/${b.id}`);
+                            }}
+                          >
+                            <Eye className="size-3" />
+                            <span>View</span>
+                          </Button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            );
+          })()}
         </Card>
       )}
 

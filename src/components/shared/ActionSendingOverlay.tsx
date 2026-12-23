@@ -24,7 +24,7 @@ import {
 } from 'lucide-react';
 import './ActionSendingOverlay.css';
 
-export type DocType = 'po' | 'invoice' | 'payment_voucher' | 'rfq' | 'grn' | 'quotation' | 'dispatch_note';
+export type DocType = 'po' | 'pr' | 'invoice' | 'payment_voucher' | 'rfq' | 'grn' | 'quotation' | 'dispatch_note';
 
 export interface ActionSendingOverlayProps {
   isOpen: boolean;
@@ -779,6 +779,8 @@ export const ActionSendingOverlay: React.FC<ActionSendingOverlayProps> = ({
     switch (docType) {
       case 'po':
         return 'Submitting Purchase Order for Approval...';
+      case 'pr':
+        return 'Submitting Purchase Requisition for Approval...';
       case 'invoice':
         return mode === 'send' ? 'Submitting Tax Invoice to Buyer...' : 'Submitting Purchase Invoice for Approval...';
       case 'payment_voucher':
@@ -852,6 +854,10 @@ export const ActionSendingOverlay: React.FC<ActionSendingOverlayProps> = ({
         return vendorName
           ? `Initiating PO approval workflow for ${vendorName}.`
           : 'Initiating multi-tier PO approval workflow and notifying designated approvers.';
+      case 'pr':
+        return vendorName
+          ? `Routing Purchase Requisition to ${vendorName} & locking budget pre-commitment.`
+          : 'Initiating Purchase Requisition approval workflow and notifying designated approvers.';
       case 'invoice':
         return mode === 'send'
           ? 'Dispatching verified tax invoice to buyer procurement & accounts team.'
@@ -870,6 +876,8 @@ export const ActionSendingOverlay: React.FC<ActionSendingOverlayProps> = ({
     switch (docType) {
       case 'po':
         return 'Purchase Order';
+      case 'pr':
+        return 'Purchase Requisition';
       case 'invoice':
         return 'Purchase Invoice';
       case 'payment_voucher':
@@ -897,6 +905,7 @@ export const ActionSendingOverlay: React.FC<ActionSendingOverlayProps> = ({
     }
     switch (docType) {
       case 'po':
+      case 'pr':
         return <PackageCheck size={38} className="action-sending-hero__svg" />;
       case 'invoice':
         return <Receipt size={38} className="action-sending-hero__svg" />;

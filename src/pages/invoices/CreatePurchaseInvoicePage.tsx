@@ -60,6 +60,9 @@ import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { Card } from '../../components/ui/card';
 import ColumnCustomizer from '../../components/shared/ColumnCustomizer';
+import { CsvImportModal } from '../../components/shared/CsvImportModal';
+import { exportCsvFile } from '../../utils/csv';
+import { buildPurchaseInvoicesCsvConfig, PI_CSV_HEADERS } from '../../utils/moduleCsvConfigs';
 import '../../components/shared/ColumnCustomizer.css';
 import { Input } from '../../components/ui/input';
 import { MetricCard, PageFrame, PageLead } from '../../components/ui/product';
@@ -67,6 +70,9 @@ import { cn } from '../../lib/utils';
 import ActionSendingOverlay from '../../components/shared/ActionSendingOverlay';
 import InvoiceDocumentViewerModal from '../../components/invoices/InvoiceDocumentViewerModal';
 import { DataEntryFlexiFields, normalizeFlexiFieldList, validateDataEntryFlexiFields, type FlexiFieldEntry } from '../../components/shared/DataEntryFlexiFields';
+import { budgetApi, type BudgetLine, type SpendValidationResponse } from '../../api/budgetApi';
+import { BudgetExceededModal } from '../../components/budget/BudgetExceededModal';
+import { loadBudgetLogicSettings } from '../../components/admin/company-settings/budgetLogicModel';
 import '../../components/purchase-orders/PurchaseOrderDocument.css';
 import './CreatePurchaseInvoicePage.css';
 
@@ -218,6 +224,7 @@ export default function CreatePurchaseInvoicePage() {
     return null;
   });
   const [showModeModal, setShowModeModal] = useState<boolean>(false);
+  const [importModalOpen, setImportModalOpen] = useState<boolean>(false);
 
   // Invoices list for management table
   const { data: invoicesList, loading: invoicesLoading, forceRefresh: refetchInvoices } = useServiceData(
@@ -286,6 +293,82 @@ export default function CreatePurchaseInvoicePage() {
     [] as string[],
     [],
     { cacheKey: 'create-invoice:departments', cacheTtlMs: 60000 }
+  );
+
+  const handleExportInvoicesCsv = useCallback(() => {
+    const rows = invoicesList.map((inv) => {
+      const anyInv = inv as any;
+      const vendorRef = anyInv.vendorInvoiceNumber || anyInv.erpInvoiceRef || inv.invoiceNumber || '';
+      const vendorNameVal = inv.vendorName && inv.vendorName !== '—' ? inv.vendorName : anyInv.vendor?.name || '';
+      const poNumVal = inv.poNumber && inv.poNumber !== '—' ? inv.poNumber : anyInv.po?.poNumber || inv.purchaseOrder?.poNumber || '';
+      const termsVal =
+        inv.paymentTerms ||
+        inv.purchaseOrder?.paymentTerms ||
+        inv.purchaseOrder?.rfq?.selectedQuotation?.paymentTerms ||
+        '';
+      return [
+        vendorRef,
+        vendorNameVal,
+        poNumVal,
+        inv.invoiceDate ? String(inv.invoiceDate).slice(0, 10) : (inv.submittedAt ? String(inv.submittedAt).slice(0, 10) : ''),
+        inv.dueDate ? String(inv.dueDate).slice(0, 10) : '',
+        inv.department || '',
+        anyInv.currency || companyDefaultCurrency || 'KES',
+        inv.amount ?? 0,
+        termsVal,
+        inv.status || 'DRAFT',
+        inv.comments || '',
+      ];
+    });
+    exportCsvFile('purchase-invoices-export.csv', PI_CSV_HEADERS, rows);
+    setSuccessMsg(`Exported ${rows.length} purchase invoice(s) to CSV.`);
+  }, [invoicesList, companyDefaultCurrency]);
+
+  const piCsvConfig = useMemo(
+    () =>
+      buildPurchaseInvoicesCsvConfig({
+        existingVendorInvoiceRefs: invoicesList
+          .map((inv) => (inv as any).vendorInvoiceNumber || inv.invoiceNumber || '')
+          .filter(Boolean),
+        vendorsList: vendorsList.map((v) => ({ id: String(v.id), name: v.name })),
+        poList: poList.map((p: any) => ({ id: String(p.id), poNumber: String(p.poNumber || '') })).filter((p: any) => p.poNumber),
+        departmentsList: departments,
+        defaultCurrency: companyDefaultCurrency || 'KES',
+        onCreateInvoice: async (row) => {
+          const seq = await companySettingsService.generateNextSequence('INVOICE').catch(() => null);
+          const generatedNumber = seq?.formatted || `INV-${Date.now()}`;
+          return apiRequest('/invoices/manual', {
+            method: 'POST',
+            body: JSON.stringify({
+              invoiceNumber: generatedNumber,
+              vendorInvoiceNumber: row.vendorInvoiceNumber,
+              erpInvoiceRef: row.vendorInvoiceNumber,
+              vendorId: row.vendorId,
+              poId: row.poId || null,
+              bypassGrnCheck: true,
+              invoiceDate: row.invoiceDate,
+              dueDate: row.dueDate || row.invoiceDate,
+              paymentTerms: row.paymentTerms || 'Net 30',
+              department: row.department,
+              currency: row.currency,
+              amount: row.amount,
+              comments: row.comments || 'Migrated via CSV import',
+              status: row.status || 'DRAFT',
+              isDraft: (row.status || 'DRAFT') === 'DRAFT',
+              lineItems: [
+                {
+                  description: `Historical Invoice ${row.vendorInvoiceNumber}`,
+                  quantity: 1,
+                  unitPrice: row.amount,
+                  taxPercent: 0,
+                  total: row.amount,
+                },
+              ],
+            }),
+          });
+        },
+      }),
+    [invoicesList, vendorsList, poList, departments, companyDefaultCurrency]
   );
 
   // Cascade State: Supplier -> PO -> GRN
@@ -473,6 +556,20 @@ export default function CreatePurchaseInvoicePage() {
   }, [companyDefaultCurrency]);
   const [notes, setNotes] = useState<string>('');
   const [flexiFields, setFlexiFields] = useState<FlexiFieldEntry[]>([]);
+  const [budgetLines, setBudgetLines] = useState<BudgetLine[]>([]);
+  const [selectedBudgetLineId, setSelectedBudgetLineId] = useState<string>('');
+  const [budgetValidationResult, setBudgetValidationResult] = useState<SpendValidationResponse | null>(null);
+  const [showBudgetExceededModal, setShowBudgetExceededModal] = useState(false);
+
+  useEffect(() => {
+    budgetApi
+      .getActiveLines()
+      .then((res) => {
+        const list = Array.isArray((res as any)?.lines) ? (res as any).lines : Array.isArray(res) ? res : [];
+        setBudgetLines(list);
+      })
+      .catch(() => {});
+  }, []);
 
   // Line items state with 3-Quantity matching (PO Qty, GRN Qty, Supplier Qty)
   const [lineItems, setLineItems] = useState<LineItem[]>([
@@ -2186,9 +2283,36 @@ export default function CreatePurchaseInvoicePage() {
   };
 
   // Submission
-  const submitInvoiceToAPI = async (isDraft: boolean) => {
+  const submitInvoiceToAPI = async (isDraft: boolean, overrideReason?: string) => {
     if (submitting || savingDraft) return;
     if (!validateForm()) return;
+
+    const selectedPOObj = poList.find((p) => String(p.id) === String(selectedPoId));
+    const effectiveBudgetLineId = selectedBudgetLineId || (selectedPOObj as any)?.budgetLineId || '';
+    const budgetSettings = loadBudgetLogicSettings();
+    if (
+      !isDraft &&
+      !overrideReason &&
+      budgetSettings.checkPoints.purchaseInvoice &&
+      effectiveBudgetLineId &&
+      calculations.grandTotal > 0
+    ) {
+      try {
+        const val = await budgetApi.checkAvailability({
+          budgetLineId: effectiveBudgetLineId,
+          amount: calculations.grandTotal,
+          currency: currency || companyDefaultCurrency || 'KES',
+          documentType: 'PI',
+        });
+        if (!val.allowed) {
+          setBudgetValidationResult(val);
+          setShowBudgetExceededModal(true);
+          return;
+        }
+      } catch (bErr) {
+        console.warn('Invoice budget pre-check failed, proceeding:', bErr);
+      }
+    }
 
     if (isDraft) {
       setSavingDraft(true);
@@ -2251,7 +2375,10 @@ export default function CreatePurchaseInvoicePage() {
           department,
           currency,
           amount: calculations.grandTotal,
-          comments: notes,
+          budgetLineId: selectedBudgetLineId || (selectedPOObj as any)?.budgetLineId || undefined,
+          comments: overrideReason
+            ? `${notes ? `${notes}\n` : ''}[Budget Override: ${overrideReason}]`
+            : notes,
           isDraft,
           lineItems,
           attachments,
@@ -2423,23 +2550,33 @@ export default function CreatePurchaseInvoicePage() {
           title="Purchase Invoice Entry & Management"
           description="Manage purchase invoices, vendor bill entries, and 3-way matching approvals"
           actions={
-            <Button
-              onClick={() => {
-                setIsReadOnly(false);
-                setEditingInvoiceId(null);
-                if (!poIdParam && !grnIdParam) {
-                  setSelectedVendorId('');
-                  setSelectedPoId('');
-                  setSelectedGrnId('');
-                  setVendorName('');
-                }
-                setShowModeModal(true);
-              }}
-              disabled={!canCreateInvoice}
-              title={!canCreateInvoice ? 'You do not have permission to create Purchase Invoices.' : 'Create new Invoice'}
-            >
-              <Plus /> New Invoice
-            </Button>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <Button type="button" variant="outline" onClick={handleExportInvoicesCsv}>
+                <Download className="size-4" /> Export CSV
+              </Button>
+              {canCreateInvoice && (
+                <Button type="button" variant="outline" onClick={() => setImportModalOpen(true)}>
+                  <Upload className="size-4" /> Import CSV
+                </Button>
+              )}
+              <Button
+                onClick={() => {
+                  setIsReadOnly(false);
+                  setEditingInvoiceId(null);
+                  if (!poIdParam && !grnIdParam) {
+                    setSelectedVendorId('');
+                    setSelectedPoId('');
+                    setSelectedGrnId('');
+                    setVendorName('');
+                  }
+                  setShowModeModal(true);
+                }}
+                disabled={!canCreateInvoice}
+                title={!canCreateInvoice ? 'You do not have permission to create Purchase Invoices.' : 'Create new Invoice'}
+              >
+                <Plus /> New Invoice
+              </Button>
+            </div>
           }
         />
 
@@ -3026,6 +3163,20 @@ export default function CreatePurchaseInvoicePage() {
             </div>
           </div>
         )}
+
+        <CsvImportModal
+          open={importModalOpen}
+          onOpenChange={setImportModalOpen}
+          config={piCsvConfig}
+          onComplete={async (res) => {
+            await refetchInvoices();
+            if (res.failed > 0 && res.imported === 0) {
+              setErrorMsg(`CSV Import: ${res.imported} imported, ${res.failed} failed`);
+            } else {
+              setSuccessMsg(`CSV Import: ${res.imported} imported, ${res.failed} failed`);
+            }
+          }}
+        />
       </PageFrame>
     );
   }
@@ -3237,6 +3388,10 @@ export default function CreatePurchaseInvoicePage() {
                   setSelectedPoId(e.target.value);
                   setSelectedGrnId('');
                   setSelectedGrnIds([]);
+                  const matched = poList.find((p) => String(p.id) === String(e.target.value));
+                  if ((matched as any)?.budgetLineId) {
+                    setSelectedBudgetLineId(String((matched as any).budgetLineId));
+                  }
                 }}
               >
                 {!selectedVendorId ? (
@@ -3257,6 +3412,24 @@ export default function CreatePurchaseInvoicePage() {
               </select>
             </div>
           </div>
+
+          {budgetLines.length > 0 && (
+            <div className="cpi-field" style={{ marginTop: 12 }}>
+              <label>BUDGET LINE ALLOCATION (OPTIONAL)</label>
+              <select
+                value={selectedBudgetLineId}
+                onChange={(e) => setSelectedBudgetLineId(e.target.value)}
+                disabled={isReadOnly}
+              >
+                <option value="">-- No Budget Line Selected --</option>
+                {budgetLines.map((b: any) => (
+                  <option key={b.id} value={b.id}>
+                    {b.lineCode} — {b.lineName} (Avail: {b.budgetCurrency || b.currency || 'USD'} {Number(b.availableAmount || 0).toLocaleString()})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           {/* Vendor Invoice Selection Dropdown */}
           {invoiceBasis === 'vendor_invoice' && (
@@ -4652,6 +4825,30 @@ export default function CreatePurchaseInvoicePage() {
         }}
         attachments={attachments}
         initialDocIndex={viewerDocIndex}
+      />
+      <CsvImportModal
+        open={importModalOpen}
+        onOpenChange={setImportModalOpen}
+        config={piCsvConfig}
+        onComplete={async (res) => {
+          await refetchInvoices();
+          if (res.failed > 0 && res.imported === 0) {
+            setErrorMsg(`CSV Import: ${res.imported} imported, ${res.failed} failed`);
+          } else {
+            setSuccessMsg(`CSV Import: ${res.imported} imported, ${res.failed} failed`);
+          }
+        }}
+      />
+      <BudgetExceededModal
+        isOpen={showBudgetExceededModal}
+        onClose={() => setShowBudgetExceededModal(false)}
+        validationResult={budgetValidationResult}
+        budgetLineId={selectedBudgetLineId}
+        onOverride={(reason) => {
+          setShowBudgetExceededModal(false);
+          submitInvoiceToAPI(false, reason);
+        }}
+        onRequestVirement={() => setShowBudgetExceededModal(false)}
       />
     </div>
   );

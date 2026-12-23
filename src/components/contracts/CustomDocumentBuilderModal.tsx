@@ -11,6 +11,9 @@ import RichTextEditor, { type RichTextEditorRef } from '../shared/RichTextEditor
 import { ALL_PLACEHOLDERS, PLACEHOLDER_CATEGORIES, resolvePlaceholders } from '../../utils/placeholderResolver';
 import { downloadContractAsPdf } from '../../utils/pdfDownload';
 import { apiRequest } from '../../api/client';
+import { budgetApi, type BudgetLine, type SpendValidationResponse } from '../../api/budgetApi';
+import { BudgetExceededModal } from '../budget/BudgetExceededModal';
+import { loadBudgetLogicSettings } from '../admin/company-settings/budgetLogicModel';
 import {
   FileText,
   X,
@@ -70,6 +73,12 @@ export const CustomDocumentBuilderModal: React.FC<CustomDocumentBuilderModalProp
   const [expiryDate, setExpiryDate] = useState(new Date(Date.now() + 365 * 86400000).toISOString().slice(0, 10));
   const [paymentTerms, setPaymentTerms] = useState('Net 30');
   const [deliveryTerms, setDeliveryTerms] = useState('FOB Destination');
+
+  // Budget Control State
+  const [budgetLines, setBudgetLines] = useState<BudgetLine[]>([]);
+  const [selectedBudgetLineId, setSelectedBudgetLineId] = useState<string>('');
+  const [budgetValidationResult, setBudgetValidationResult] = useState<SpendValidationResponse | null>(null);
+  const [showBudgetExceededModal, setShowBudgetExceededModal] = useState(false);
 
   // Signature Settings
   const [embedCompanySig, setEmbedCompanySig] = useState(true);
@@ -135,6 +144,15 @@ export const CustomDocumentBuilderModal: React.FC<CustomDocumentBuilderModalProp
       })
       .catch(() => setContentHtml(getDefaultBlankTemplate()))
       .finally(() => setLoadingTemplates(false));
+
+    // Fetch Active Budget Lines
+    budgetApi
+      .getActiveLines()
+      .then((res) => {
+        const list = Array.isArray((res as any)?.lines) ? (res as any).lines : Array.isArray(res) ? res : [];
+        setBudgetLines(list);
+      })
+      .catch(() => {});
   }, [isOpen, initialTemplateType]);
 
   if (!isOpen) return null;
@@ -191,11 +209,37 @@ export const CustomDocumentBuilderModal: React.FC<CustomDocumentBuilderModalProp
   });
 
   // Save / Generate Contract
-  const handleSaveContract = async () => {
+  const handleSaveContract = async (overrideReason?: string) => {
     if (!docTitle.trim()) {
       setMsg({ text: 'Please enter a Document Title.', type: 'error' });
       return;
     }
+
+    const numericVal = Number(contractValue) || 0;
+    const budgetSettings = loadBudgetLogicSettings();
+    const contractCheckCfg = budgetSettings.checkPoints?.contracts;
+
+    if (selectedBudgetLineId && numericVal > 0 && contractCheckCfg?.enabled !== false && !overrideReason) {
+      setSaving(true);
+      try {
+        const checkRes = await budgetApi.checkAvailability({
+          documentType: 'CONTRACT',
+          budgetLineId: selectedBudgetLineId,
+          amount: numericVal,
+          currency: currency || 'KES',
+        });
+        if (!checkRes.allowed) {
+          setBudgetValidationResult(checkRes);
+          setShowBudgetExceededModal(true);
+          setSaving(false);
+          return;
+        }
+      } catch (bErr) {
+        console.warn('Contract budget check failed, proceeding:', bErr);
+      }
+      setSaving(false);
+    }
+
     setSaving(true);
     setMsg(null);
     try {
@@ -203,14 +247,15 @@ export const CustomDocumentBuilderModal: React.FC<CustomDocumentBuilderModalProp
         rfqId: 'DIRECT-BUILDER',
         title: docTitle,
         contractType: docType,
-        contractValue: Number(contractValue) || 0,
+        contractValue: numericVal,
         currency,
         effectiveDate,
         expirationDate: expiryDate,
         paymentTerms,
         deliveryTerms,
         contentSnapshot: contentHtml,
-      });
+        ...(selectedBudgetLineId ? { budgetLineId: selectedBudgetLineId } : {}),
+      } as any);
 
       setMsg({ text: `Contract "${docTitle}" created successfully!`, type: 'success' });
       if (onSuccess && newContract?.id) {
@@ -375,6 +420,23 @@ export const CustomDocumentBuilderModal: React.FC<CustomDocumentBuilderModalProp
                 </div>
               </div>
 
+              {/* Budget Line Allocation */}
+              <div className="cdbm-field">
+                <label className="cdbm-field__label">Budget Line Allocation (Optional)</label>
+                <select
+                  className="cdbm-select"
+                  value={selectedBudgetLineId}
+                  onChange={(e) => setSelectedBudgetLineId(e.target.value)}
+                >
+                  <option value="">-- No Budget Line Selected --</option>
+                  {budgetLines.map((line: any) => (
+                    <option key={line.id} value={line.id}>
+                      {line.lineCode} — {line.lineName} (Avail: {line.budgetCurrency || currency} {Number(line.availableAmount || 0).toLocaleString()})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
               {/* Dates */}
               <div className="cdbm-form-row">
                 <div className="cdbm-field">
@@ -512,7 +574,7 @@ export const CustomDocumentBuilderModal: React.FC<CustomDocumentBuilderModalProp
             <button
               type="button"
               className="cdbm-btn cdbm-btn--primary"
-              onClick={handleSaveContract}
+              onClick={() => handleSaveContract()}
               disabled={saving}
             >
               <Save size={15} /> {saving ? 'Creating Document…' : 'Generate & Save Contract'}
@@ -520,6 +582,25 @@ export const CustomDocumentBuilderModal: React.FC<CustomDocumentBuilderModalProp
           </div>
         </div>
       </div>
+
+      {showBudgetExceededModal && budgetValidationResult && (
+        <BudgetExceededModal
+          isOpen={showBudgetExceededModal}
+          onClose={() => {
+            setShowBudgetExceededModal(false);
+            setBudgetValidationResult(null);
+          }}
+          validation={budgetValidationResult}
+          documentType="CONTRACT"
+          amount={Number(contractValue) || 0}
+          currency={currency || 'KES'}
+          onOverrideProceed={(reason) => {
+            setShowBudgetExceededModal(false);
+            setBudgetValidationResult(null);
+            handleSaveContract(reason);
+          }}
+        />
+      )}
     </div>,
     document.body
   );

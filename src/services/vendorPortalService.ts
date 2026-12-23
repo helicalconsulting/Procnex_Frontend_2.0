@@ -945,6 +945,94 @@ export const vendorPortalService = {
   deleteAllNotifications: USE_MOCK ? async () => {} : apiDeleteAllNotifications,
   submitQuotation: USE_MOCK ? mockSubmitQuotation : apiSubmitQuotation,
   resubmitQuotation: USE_MOCK ? mockResubmitQuotation : apiResubmitQuotation,
+  getTenderByCustomSlug: async (slug: string, companyCode?: string): Promise<{
+    rfq: any;
+    loggedInVendor?: { id: string; name: string; email: string } | null;
+    companyBranding: {
+      companyCode: string;
+      companyName?: string;
+      website?: string | null;
+      logoUrl?: string | null;
+      phone?: string | null;
+      email?: string | null;
+      address?: string | null;
+      city?: string | null;
+      country?: string | null;
+      primaryColor?: string | null;
+    };
+  }> => {
+    const path = companyCode
+      ? `/vendors/tender/${encodeURIComponent(companyCode)}/${encodeURIComponent(slug)}`
+      : `/vendors/tender/by-slug/${encodeURIComponent(slug)}`;
+    return apiRequest(path, { cacheTtlMs: 0 });
+  },
+  submitPublicTenderQuotation: async (
+    slug: string,
+    payload: SubmitQuotationPayload & {
+      bidderName?: string;
+      bidderEmail?: string;
+      bidderPhone?: string;
+      notes?: string;
+    },
+    attachments?: File[],
+    bidBondDocument?: File
+  ): Promise<{ id: string } | void> => {
+    const hasFiles = (attachments && attachments.length > 0) || !!bidBondDocument;
+    const token = authService.getToken();
+    const path = `/vendors/public-tender/${encodeURIComponent(slug)}/quotations`;
+
+    if (hasFiles) {
+      const formData = new FormData();
+      if (payload.bidderName) formData.append('bidderName', payload.bidderName);
+      if (payload.bidderEmail) formData.append('bidderEmail', payload.bidderEmail);
+      if (payload.bidderPhone) formData.append('bidderPhone', payload.bidderPhone);
+      formData.append('totalPrice', String(payload.totalPrice));
+      if (payload.leadTimeDays) formData.append('leadTimeDays', String(payload.leadTimeDays));
+      if (payload.paymentTerms) formData.append('paymentTerms', payload.paymentTerms);
+      if (payload.paymentPlanId) formData.append('paymentPlanId', payload.paymentPlanId);
+      if (payload.currency) formData.append('currency', payload.currency);
+      if (payload.notes) formData.append('notes', payload.notes);
+      formData.append('items', JSON.stringify(payload.items));
+      if (payload.customFieldValues) {
+        formData.append('customFieldValues', JSON.stringify(payload.customFieldValues));
+      }
+      if (payload.vendorQuotationNumber) formData.append('vendorQuotationNumber', payload.vendorQuotationNumber);
+      if (payload.bidSecurityValueType) formData.append('bidSecurityValueType', payload.bidSecurityValueType);
+      if (payload.bidSecurityValue != null) formData.append('bidSecurityValue', String(payload.bidSecurityValue));
+      if (payload.bidSecurityCurrency) formData.append('bidSecurityCurrency', payload.bidSecurityCurrency);
+      if (payload.bidSecurityValidityValue != null) formData.append('bidSecurityValidityValue', String(payload.bidSecurityValidityValue));
+      if (payload.bidSecurityValidityUnit) formData.append('bidSecurityValidityUnit', payload.bidSecurityValidityUnit);
+      if (payload.bidSecurityBondNumber) formData.append('bidSecurityBondNumber', payload.bidSecurityBondNumber);
+      if (payload.bidSecurityIssuer) formData.append('bidSecurityIssuer', payload.bidSecurityIssuer);
+      if (payload.bidBondNumber) formData.append('bidBondNumber', payload.bidBondNumber);
+      if (payload.bidBondIssuer) formData.append('bidBondIssuer', payload.bidBondIssuer);
+      if (payload.bidBondAmount != null) formData.append('bidBondAmount', String(payload.bidBondAmount));
+      if (payload.bidBondCurrency) formData.append('bidBondCurrency', payload.bidBondCurrency);
+      if (payload.bidBondValidityValue != null) formData.append('bidBondValidityValue', String(payload.bidBondValidityValue));
+      if (payload.bidBondValidityUnit) formData.append('bidBondValidityUnit', payload.bidBondValidityUnit);
+      if (attachments) {
+        for (const f of attachments) formData.append('attachments', f);
+      }
+      if (bidBondDocument) {
+        formData.append('bidBondDocument', bidBondDocument);
+      }
+      const res = await fetch(`${API_BASE}${path}`, {
+        method: 'POST',
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        body: formData,
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(json?.error?.message || json?.message || `Submission failed (${res.status})`);
+      }
+      return json?.data ?? json;
+    }
+
+    return apiRequest(path, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
   getBidSecurity: apiVendorGetBidSecurity,
   getQuotationEvaluation: apiGetQuotationEvaluation,
   getProfile: apiGetProfile,

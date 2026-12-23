@@ -1239,3 +1239,84 @@ input[type="number"] {
   -moz-appearance: textfield;
 }
 
+/* ═══════════════════════════════════════════════════════════
+   Repnex AI Streaming & Typewriter Animations
+   ═══════════════════════════════════════════════════════════ */
+@keyframes repnex-stream-in {
+  0% {
+    opacity: 0;
+    transform: translateY(8px);
+    filter: blur(2px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0);
+  }
+}
+
+.stream-reveal {
+  animation: repnex-stream-in 0.36s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.stream-reveal-1 {
+  animation: repnex-stream-in 0.36s cubic-bezier(0.16, 1, 0.3, 1) 40ms both;
+}
+
+.stream-reveal-2 {
+  animation: repnex-stream-in 0.36s cubic-bezier(0.16, 1, 0.3, 1) 110ms both;
+}
+
+.stream-reveal-3 {
+  animation: repnex-stream-in 0.36s cubic-bezier(0.16, 1, 0.3, 1) 180ms both;
+}
+
+.stream-reveal-4 {
+  animation: repnex-stream-in 0.36s cubic-bezier(0.16, 1, 0.3, 1) 250ms both;
+}
+
+.stream-reveal-5 {
+  animation: repnex-stream-in 0.36s cubic-bezier(0.16, 1, 0.3, 1) 320ms both;
+}
+
+.stream-reveal-6 {
+  animation: repnex-stream-in 0.36s cubic-bezier(0.16, 1, 0.3, 1) 390ms both;
+}
+
+@keyframes repnex-cursor-blink {
+  0%, 49% {
+    opacity: 1;
+  }
+  50%, 100% {
+    opacity: 0;
+  }
+}
+
+.typewriter-cursor {
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  margin-left: 2px;
+  vertical-align: -0.12em;
+  background-color: #2563eb;
+  animation: repnex-cursor-blink 0.9s steps(1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stream-reveal,
+  .stream-reveal-1,
+  .stream-reveal-2,
+  .stream-reveal-3,
+  .stream-reveal-4,
+  .stream-reveal-5,
+  .stream-reveal-6 {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+    filter: none !important;
+  }
+  .typewriter-cursor {
+    animation: none !important;
+  }
+}
+

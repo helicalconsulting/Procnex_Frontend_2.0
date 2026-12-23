@@ -20,15 +20,22 @@ import {
   Clock,
   Layers,
   UserCheck,
+  Wallet,
 } from 'lucide-react';
 import { purchaseRequisitionService } from '../../services/purchaseRequisitionService';
 import { itemMasterService, type ItemMaster } from '../../services/itemMasterService';
 import { vendorService } from '../../services/vendorService';
 import { adminService, type UserWithRoles } from '../../services/adminService';
 import { companySettingsService, type ItemClass, type Unit } from '../../services/companySettingsService';
+import { budgetApi, type BudgetLine, type SpendValidationResponse } from '../../api/budgetApi';
+import { BudgetExceededModal } from '../../components/budget/BudgetExceededModal';
+import { BudgetIndicatorBadge } from '../../components/budget/BudgetIndicatorBadge';
+import { loadBudgetLogicSettings } from '../../components/admin/company-settings/budgetLogicModel';
 import { useAuth } from '../../context/AuthContext';
 import PriorityBadge from '../../components/shared/PriorityBadge';
 import InventoryItemCombobox from '../../components/shared/InventoryItemCombobox';
+import { useCurrency, CurrencySelector } from '../../components/shared/CurrencyMaster';
+import ActionSendingOverlay from '../../components/shared/ActionSendingOverlay';
 import { DataEntryFlexiFields, validateDataEntryFlexiFields, type FlexiFieldEntry } from '../../components/shared/DataEntryFlexiFields';
 
 interface RequisitionItemRow {
@@ -109,6 +116,25 @@ export default function CreatePurchaseRequisitionModal({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [flexiFields, setFlexiFields] = useState<FlexiFieldEntry[]>([]);
+  const [budgetLines, setBudgetLines] = useState<BudgetLine[]>([]);
+  const [selectedBudgetLineId, setSelectedBudgetLineId] = useState<string>('');
+  const [budgetValidationResult, setBudgetValidationResult] = useState<SpendValidationResponse | null>(null);
+  const [showBudgetExceededModal, setShowBudgetExceededModal] = useState(false);
+  const [showSendingOverlay, setShowSendingOverlay] = useState(false);
+  const [sendingDocNumber, setSendingDocNumber] = useState('');
+  const [sendingAmount, setSendingAmount] = useState<number>(0);
+
+  const { companyDefaultCurrency } = useCurrency();
+  const [prCurrency, setPrCurrency] = useState<string>(
+    companyDefaultCurrency || (typeof window !== 'undefined' ? localStorage.getItem('company_default_currency') || 'KES' : 'KES')
+  );
+  const userChangedCurrencyRef = React.useRef(false);
+
+  useEffect(() => {
+    if (companyDefaultCurrency && !userChangedCurrencyRef.current) {
+      setPrCurrency(companyDefaultCurrency);
+    }
+  }, [companyDefaultCurrency]);
 
   // Sync Item Classes & Units dynamically from Company Settings
   useEffect(() => {
@@ -135,6 +161,13 @@ export default function CreatePurchaseRequisitionModal({
   useEffect(() => {
     let isMounted = true;
     if (open) {
+      budgetApi
+        .getActiveLines()
+        .then((res) => {
+          const list = Array.isArray((res as any)?.lines) ? (res as any).lines : Array.isArray(res) ? res : [];
+          if (isMounted) setBudgetLines(list);
+        })
+        .catch(() => {});
       if (user?.fullName || user?.username) {
         setRequesterName(user.fullName || user.username || 'Requester');
       }
@@ -371,6 +404,7 @@ export default function CreatePurchaseRequisitionModal({
         itemClass: itm.productClass || next[index].itemClass || '',
         preferredSupplier: itm.preferredSupplierName || next[index].preferredSupplier || '',
         unit: resolvedUnit,
+        estimatedPrice: Number(itm.standardPrice ?? (itm as any).standardCost ?? (itm as any).unitPrice ?? (itm as any).price ?? next[index].estimatedPrice ?? 0) || undefined,
       };
       return next;
     });
@@ -388,6 +422,8 @@ export default function CreatePurchaseRequisitionModal({
           next[index].description = matched.description || '';
           if (matched.productClass) next[index].itemClass = matched.productClass;
           if (matched.preferredSupplierName) next[index].preferredSupplier = matched.preferredSupplierName;
+          const matchedPrice = Number(matched.standardPrice ?? (matched as any).standardCost ?? (matched as any).unitPrice ?? (matched as any).price ?? 0);
+          if (matchedPrice > 0) next[index].estimatedPrice = matchedPrice;
           if (matched.uom) {
             const matchedUnit = unitOptions.find(
               (uo) =>
@@ -405,6 +441,8 @@ export default function CreatePurchaseRequisitionModal({
           next[index].description = matched.description || '';
           if (matched.productClass) next[index].itemClass = matched.productClass;
           if (matched.preferredSupplierName) next[index].preferredSupplier = matched.preferredSupplierName;
+          const matchedPrice = Number(matched.standardPrice ?? (matched as any).standardCost ?? (matched as any).unitPrice ?? (matched as any).price ?? 0);
+          if (matchedPrice > 0) next[index].estimatedPrice = matchedPrice;
           if (matched.uom) {
             const matchedUnit = unitOptions.find(
               (uo) =>
@@ -447,6 +485,45 @@ export default function CreatePurchaseRequisitionModal({
       return;
     }
 
+    const totalEstimatedSpend = validItems.reduce(
+      (sum, it) => sum + Math.max(1, Number(it.quantity) || 1) * (Number(it.estimatedPrice) || 0),
+      0
+    );
+    const budgetSettings = loadBudgetLogicSettings();
+    if (budgetSettings.checkPoints.purchaseRequisition && selectedBudgetLineId && totalEstimatedSpend > 0) {
+      try {
+        const chosenLine = budgetLines.find((b) => b.id === selectedBudgetLineId);
+        const val = await budgetApi.checkAvailability({
+          budgetLineId: selectedBudgetLineId,
+          amount: totalEstimatedSpend,
+          currency: prCurrency || chosenLine?.currency || 'USD',
+          documentType: 'PR',
+        });
+        if (!val.allowed) {
+          setBudgetValidationResult(val);
+          setShowBudgetExceededModal(true);
+          return;
+        }
+      } catch (bErr) {
+        console.warn('Budget pre-check failed, proceeding:', bErr);
+      }
+    }
+
+    await performCreateRequisition(validItems);
+  };
+
+  const performCreateRequisition = async (
+    validItemsArg?: RequisitionItemRow[],
+    overrideReason?: string
+  ) => {
+    const validItems = validItemsArg || items.filter((it) => it.itemName.trim().length > 0);
+    const totalEstSpend = validItems.reduce(
+      (sum, it) => sum + Math.max(1, Number(it.quantity) || 1) * (Number(it.estimatedPrice) || 0),
+      0
+    );
+    setSendingAmount(totalEstSpend);
+    setSendingDocNumber('');
+    setShowSendingOverlay(true);
     setSubmitting(true);
     try {
       const res = await purchaseRequisitionService.createRequisition({
@@ -459,8 +536,12 @@ export default function CreatePurchaseRequisitionModal({
         submittedToUserId,
         submittedToName,
         submittedToEmail,
-        justification,
+        justification: overrideReason
+          ? `${justification ? `${justification}\n` : ''}[Budget Override: ${overrideReason}]`
+          : justification,
         description: justification,
+        currency: prCurrency,
+        budgetLineId: selectedBudgetLineId || undefined,
         items: validItems.map((it) => ({
           ...it,
           quantity: Math.max(1, Number(it.quantity) || 1),
@@ -470,15 +551,21 @@ export default function CreatePurchaseRequisitionModal({
         flexiFields: flexiFields.length > 0 ? flexiFields : undefined,
       });
 
+      setSendingDocNumber(res.purchaseRequisition?.prNumber || res.purchaseRequisition?.poNumber || '');
+      await new Promise((resolve) => setTimeout(resolve, 1400));
+
       // Reset
+      setShowSendingOverlay(false);
       setSubmittedToUserId('');
       setSubmittedToName('');
       setSubmittedToEmail('');
+      setSelectedBudgetLineId('');
       setFlexiFields([]);
 
       onSuccess(res.purchaseRequisition);
       onClose();
     } catch (err: any) {
+      setShowSendingOverlay(false);
       setError(err?.message || 'Failed to submit purchase requisition.');
     } finally {
       setSubmitting(false);
@@ -617,19 +704,29 @@ export default function CreatePurchaseRequisitionModal({
 
           {/* Requested Line Items */}
           <div className="space-y-3 border-t border-border/60 pt-3">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
                 <Layers className="size-4 text-primary" /> Requested Items ({items.length})
               </label>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-7 text-xs gap-1 border-primary/40 text-primary hover:bg-primary/5"
-                onClick={handleAddItem}
-              >
-                <Plus className="size-3" /> Add Item
-              </Button>
+              <div className="flex items-center gap-2">
+                <CurrencySelector
+                  value={prCurrency}
+                  onChange={(c) => {
+                    userChangedCurrencyRef.current = true;
+                    setPrCurrency(c);
+                  }}
+                  size="sm"
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-7 text-xs gap-1 border-primary/40 text-primary hover:bg-primary/5"
+                  onClick={handleAddItem}
+                >
+                  <Plus className="size-3" /> Add Item
+                </Button>
+              </div>
             </div>
 
             <div className="space-y-2.5">
@@ -717,9 +814,9 @@ export default function CreatePurchaseRequisitionModal({
                     </div>
                   </div>
 
-                  {/* Row 2: Item Class & Preferred Supplier */}
+                  {/* Row 2: Item Class, Preferred Supplier, Est. Unit Price & Line Amount */}
                   <div className="grid grid-cols-12 gap-2 items-center">
-                    <div className="col-span-12 sm:col-span-6">
+                    <div className="col-span-12 sm:col-span-4">
                       <select
                         value={item.itemClass || ''}
                         onChange={(e) => handleItemChange(idx, 'itemClass', e.target.value)}
@@ -737,7 +834,7 @@ export default function CreatePurchaseRequisitionModal({
                         )}
                       </select>
                     </div>
-                    <div className="col-span-12 sm:col-span-6">
+                    <div className="col-span-12 sm:col-span-4">
                       <select
                         value={item.preferredSupplier || ''}
                         onChange={(e) => handleItemChange(idx, 'preferredSupplier', e.target.value)}
@@ -754,6 +851,29 @@ export default function CreatePurchaseRequisitionModal({
                           <option value={item.preferredSupplier}>{item.preferredSupplier}</option>
                         )}
                       </select>
+                    </div>
+                    <div className="col-span-6 sm:col-span-2">
+                      <Input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        placeholder="Unit Price"
+                        title="Estimated Unit Price"
+                        className="h-[42px] text-sm text-right rounded-lg"
+                        value={item.estimatedPrice ?? ''}
+                        onChange={(e) => handleItemChange(idx, 'estimatedPrice', e.target.value === '' ? undefined : Number(e.target.value))}
+                      />
+                    </div>
+                    <div className="col-span-6 sm:col-span-2">
+                      <div
+                        className="h-[42px] px-2.5 rounded-lg border border-border/70 bg-muted/40 flex items-center justify-between text-xs font-semibold text-foreground"
+                        title="Line Amount (Qty × Unit Price)"
+                      >
+                        <span className="text-muted-foreground">{prCurrency}</span>
+                        <span className="font-mono truncate">
+                          {(Math.max(1, Number(item.quantity) || 1) * (Number(item.estimatedPrice) || 0)).toLocaleString()}
+                        </span>
+                      </div>
                     </div>
                   </div>
 
@@ -804,6 +924,65 @@ export default function CreatePurchaseRequisitionModal({
             compact
           />
 
+          {budgetLines.length > 0 && (() => {
+            const totalEstSpend = items.reduce(
+              (sum, it) => sum + Math.max(1, Number(it.quantity) || 1) * (Number(it.estimatedPrice) || 0),
+              0
+            );
+            const chosenBudgetLine: any = budgetLines.find((b) => b.id === selectedBudgetLineId);
+            const availAmt = Number(chosenBudgetLine?.availableAmount || 0);
+            const isOverBudget = Boolean(chosenBudgetLine && totalEstSpend > availAmt);
+
+            return (
+              <div className="rounded-lg border border-border/70 bg-muted/20 p-3 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                    <Wallet className="size-3.5 text-primary" /> Budget Line Allocation (Optional)
+                  </label>
+                  <div className="flex items-center gap-2">
+                    {chosenBudgetLine && (
+                      <BudgetIndicatorBadge
+                        lineCode={chosenBudgetLine.lineCode}
+                        availableAmount={availAmt}
+                        currency={chosenBudgetLine.budgetCurrency || prCurrency}
+                        requestedAmount={totalEstSpend}
+                      />
+                    )}
+                    <span className="text-xs font-semibold text-foreground">
+                      Total Est. Amount:{' '}
+                      <span className={`font-mono ${isOverBudget ? 'text-destructive' : 'text-primary'}`}>
+                        {prCurrency} {totalEstSpend.toLocaleString()}
+                      </span>
+                    </span>
+                  </div>
+                </div>
+                <select
+                  value={selectedBudgetLineId}
+                  onChange={(e) => setSelectedBudgetLineId(e.target.value)}
+                  className="w-full h-[40px] rounded-lg border border-input bg-background px-3 py-2 text-sm shadow-xs focus:ring-1 focus:ring-primary outline-hidden cursor-pointer"
+                >
+                  <option value="">-- No Budget Line Selected --</option>
+                  {budgetLines.map((b: any) => (
+                    <option key={b.id} value={b.id}>
+                      {b.lineCode} — {b.lineName} (Avail: {b.budgetCurrency || b.currency || 'USD'} {Number(b.availableAmount || 0).toLocaleString()})
+                    </option>
+                  ))}
+                </select>
+                {isOverBudget && (
+                  <div className="flex items-center gap-2 p-2.5 rounded-lg bg-destructive/10 border border-destructive/25 text-destructive text-xs font-medium">
+                    <AlertCircle className="size-4 shrink-0" />
+                    <span>
+                      Budget Exceeded: Requested {prCurrency} {totalEstSpend.toLocaleString()} exceeds available{' '}
+                      {chosenBudgetLine.budgetCurrency || prCurrency} {availAmt.toLocaleString()} by{' '}
+                      <strong>{(totalEstSpend - availAmt).toLocaleString()}</strong>
+                      {chosenBudgetLine.controlLevel ? ` (${chosenBudgetLine.controlLevel})` : ''}.
+                    </span>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
           <DialogFooter className="gap-2 sm:gap-0 pt-2 border-t border-border/50">
             <Button type="button" variant="outline" onClick={onClose} disabled={submitting}>
               Cancel
@@ -814,6 +993,26 @@ export default function CreatePurchaseRequisitionModal({
           </DialogFooter>
         </form>
       </DialogContent>
+      <BudgetExceededModal
+        isOpen={showBudgetExceededModal}
+        onClose={() => setShowBudgetExceededModal(false)}
+        validationResult={budgetValidationResult}
+        budgetLineId={selectedBudgetLineId}
+        onOverride={(reason) => {
+          setShowBudgetExceededModal(false);
+          performCreateRequisition(undefined, reason);
+        }}
+        onRequestVirement={() => setShowBudgetExceededModal(false)}
+      />
+      <ActionSendingOverlay
+        isOpen={showSendingOverlay}
+        docType="pr"
+        docNumber={sendingDocNumber}
+        vendorName={submittedToName || undefined}
+        amount={sendingAmount}
+        currency={prCurrency}
+        mode="approval"
+      />
     </Dialog>
   );
 }

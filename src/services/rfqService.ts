@@ -22,6 +22,10 @@ export interface CreateRfqPayload {
   itemClass?: string;
   closingDate?: string;
   currency?: string;
+  rfqType?: 'RFQ' | 'TENDER' | 'CUSTOM';
+  isOpenToAll?: boolean;
+  customSlug?: string | null;
+  customUrl?: string | null;
   branchId?: string;
   requisitionIds?: string[];
   items: Array<{

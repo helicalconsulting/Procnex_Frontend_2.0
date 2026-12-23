@@ -8,6 +8,7 @@ import type { CsvImportConfig, ValidatedCsvRow } from '../components/shared/CsvI
 import {
   getCsvValue,
   isValidEmailFormat,
+  isValidIsoDateFormat,
   isValidPhoneFormat,
   parseBooleanLike,
   parseNonNegativeNumber,
@@ -557,6 +558,551 @@ export function buildInventoryCsvConfig(params: {
         } catch (err) {
           failed += 1;
           errors.push(`Row #${row.rowNumber} (${row.normalized.itemCode}): ${err instanceof Error ? err.message : 'Failed'}`);
+        }
+      }
+      return { imported, failed, errors };
+    },
+  };
+}
+
+// ─── 4. PURCHASE ORDERS (PO) CSV ─────────────────────────────────────────────
+
+export const DOCUMENT_STATUS_OPTIONS = ['DRAFT', 'PENDING_APPROVAL', 'APPROVED', 'REJECTED'];
+
+function resolveDocumentImportStatus(rawStatus: string): { value: string; error?: string } {
+  const s = rawStatus.trim().toUpperCase();
+  if (!s) return { value: 'DRAFT' };
+  if (s === 'DRAFT') return { value: 'DRAFT' };
+  if (s === 'PENDING' || s === 'PENDING_APPROVAL' || s === 'PENDING APPROVAL') return { value: 'PENDING_APPROVAL' };
+  if (s === 'APPROVED' || s === 'APPROVED & RELEASED' || s === 'RELEASED') return { value: 'APPROVED' };
+  if (s === 'REJECTED' || s === 'CANCELLED') return { value: 'REJECTED' };
+  return { value: 'DRAFT', error: `Invalid Status "${rawStatus}". Use DRAFT, PENDING_APPROVAL, APPROVED, or REJECTED` };
+}
+
+export const PO_CSV_HEADERS = [
+  'Vendor Name',
+  'Department',
+  'Currency',
+  'Item Name',
+  'Quantity',
+  'Unit Price',
+  'Expected Delivery Date',
+  'Payment Terms',
+  'Status',
+  'Notes',
+];
+
+export const PO_CSV_REQUIRED_HEADERS = ['Vendor Name', 'Item Name', 'Quantity', 'Unit Price'];
+
+export interface PoCsvNormalizedRow {
+  vendorId: string;
+  vendorName: string;
+  department: string;
+  currency: string;
+  itemName: string;
+  quantity: number;
+  unitPrice: number;
+  totalAmount: number;
+  expectedDeliveryDate?: string;
+  paymentTerms?: string;
+  status: string;
+  notes?: string;
+}
+
+export function buildPurchaseOrdersCsvConfig(params: {
+  existingPoNumbers?: string[];
+  vendorsList: Array<{ id: string; name: string }>;
+  departmentsList: string[];
+  defaultCurrency: string;
+  onCreatePO: (row: PoCsvNormalizedRow) => Promise<unknown>;
+}): CsvImportConfig<PoCsvNormalizedRow> {
+  const vendorMap = new Map(params.vendorsList.map((v) => [v.name.trim().toLowerCase(), v]));
+  const deptMap = new Map(params.departmentsList.map((d) => [d.trim().toLowerCase(), d.trim()]));
+  const vendorOptions = params.vendorsList.map((v) => v.name).filter(Boolean);
+  const currencyOptions = Array.from(new Set([params.defaultCurrency || 'KES', 'USD', 'EUR', 'AED', 'INR', 'KES', 'SAR', 'GBP']));
+
+  return {
+    title: 'Import Purchase Orders from CSV',
+    description:
+      'Migrate historical or bulk Purchase Orders via .csv / .tsv (PO numbers are auto-generated on import).',
+    templateFileName: 'purchase-orders-import-template.csv',
+    excelTemplateEndpoint: '/admin/csv-template/po',
+    excelTemplateFileName: 'purchase-orders-import-template.xlsx',
+    requiredHeaders: PO_CSV_REQUIRED_HEADERS,
+    allHeaders: PO_CSV_HEADERS,
+    sampleRow: [
+      vendorOptions[0] || 'Sample Vendor Ltd',
+      params.departmentsList[0] || 'Procurement',
+      params.defaultCurrency || 'KES',
+      'Office Laptop Dell Latitude',
+      '5',
+      '1200',
+      new Date().toISOString().slice(0, 10),
+      'Net 30',
+      'DRAFT',
+      'Migrated historical PO',
+    ],
+    previewColumns: [
+      { key: 'Vendor Name', label: 'Vendor Name', options: vendorOptions },
+      { key: 'Department', label: 'Department', options: params.departmentsList },
+      { key: 'Currency', label: 'Currency', options: currencyOptions },
+      { key: 'Item Name', label: 'Item Name' },
+      { key: 'Quantity', label: 'Qty' },
+      { key: 'Unit Price', label: 'Unit Price' },
+      { key: 'Status', label: 'Status', options: DOCUMENT_STATUS_OPTIONS },
+    ],
+    validateRows: (rows) => {
+      return rows.map((raw, idx): ValidatedCsvRow<PoCsvNormalizedRow> => {
+        const errors: string[] = [];
+        const warnings: string[] = [];
+
+        const vendorInput = getCsvValue(raw, 'Vendor Name');
+        const deptInput = getCsvValue(raw, 'Department');
+        const currency = (getCsvValue(raw, 'Currency') || params.defaultCurrency || 'KES').toUpperCase();
+        const itemName = getCsvValue(raw, 'Item Name');
+        const qtyRaw = getCsvValue(raw, 'Quantity');
+        const priceRaw = getCsvValue(raw, 'Unit Price');
+        const deliveryDate = getCsvValue(raw, 'Expected Delivery Date');
+        const paymentTerms = getCsvValue(raw, 'Payment Terms');
+        const docStatusRes = resolveDocumentImportStatus(getCsvValue(raw, 'Status'));
+        if (docStatusRes.error) errors.push(docStatusRes.error);
+        const notes = getCsvValue(raw, 'Notes');
+
+        if (!vendorInput) errors.push('Vendor Name is required');
+        if (!itemName) errors.push('Item Name is required');
+
+        const matchedVendor = vendorInput ? vendorMap.get(vendorInput.toLowerCase()) : undefined;
+        if (vendorInput && !matchedVendor) {
+          errors.push(`Vendor "${vendorInput}" not found in Vendors`);
+        }
+
+        let resolvedDept = deptInput || params.departmentsList[0] || 'Procurement';
+        if (deptInput && deptMap.size > 0) {
+          const matched = deptMap.get(deptInput.toLowerCase());
+          if (matched) resolvedDept = matched;
+          else warnings.push(`Department "${deptInput}" not in Company Settings`);
+        }
+
+        if (!/^[A-Z]{3}$/.test(currency)) {
+          errors.push('Currency must be a 3-letter ISO code');
+        }
+
+        const qty = parseNonNegativeNumber(qtyRaw);
+        if (qty === null || qty <= 0) errors.push('Quantity must be greater than 0');
+
+        const unitPrice = parseNonNegativeNumber(priceRaw);
+        if (unitPrice === null) errors.push('Unit Price must be a number >= 0');
+
+        if (deliveryDate && !isValidIsoDateFormat(deliveryDate)) {
+          errors.push('Expected Delivery Date must be YYYY-MM-DD');
+        }
+
+        const totalAmount = (qty ?? 0) * (unitPrice ?? 0);
+        const status = errors.length > 0 ? 'error' : warnings.length > 0 ? 'warning' : 'valid';
+        return {
+          rowNumber: idx + 1,
+          raw,
+          status,
+          messages: [...errors, ...warnings],
+          normalized: {
+            vendorId: matchedVendor?.id || '',
+            vendorName: matchedVendor?.name || vendorInput,
+            department: resolvedDept,
+            currency,
+            itemName,
+            quantity: qty ?? 0,
+            unitPrice: unitPrice ?? 0,
+            totalAmount,
+            expectedDeliveryDate: deliveryDate || undefined,
+            paymentTerms: paymentTerms || undefined,
+            status: docStatusRes.value,
+            notes: notes || undefined,
+          },
+        };
+      });
+    },
+    onImportRows: async (rowsToImport) => {
+      let imported = 0;
+      let failed = 0;
+      const errors: string[] = [];
+      for (const row of rowsToImport) {
+        if (!row.normalized) continue;
+        try {
+          await params.onCreatePO(row.normalized);
+          imported += 1;
+        } catch (err) {
+          failed += 1;
+          errors.push(`Row #${row.rowNumber} (${row.normalized.vendorName}): ${err instanceof Error ? err.message : 'Failed'}`);
+        }
+      }
+      return { imported, failed, errors };
+    },
+  };
+}
+
+// ─── 5. PURCHASE INVOICES (PI) CSV ───────────────────────────────────────────
+
+export const PI_CSV_HEADERS = [
+  'Vendor Invoice Ref',
+  'Vendor Name',
+  'PO Number',
+  'Invoice Date',
+  'Due Date',
+  'Department',
+  'Currency',
+  'Amount',
+  'Payment Terms',
+  'Status',
+  'Comments',
+];
+
+export const PI_CSV_REQUIRED_HEADERS = ['Vendor Name', 'Vendor Invoice Ref', 'Invoice Date', 'Amount'];
+
+export interface PiCsvNormalizedRow {
+  vendorInvoiceNumber: string;
+  vendorId: string;
+  vendorName: string;
+  poId?: string | null;
+  poNumber?: string;
+  invoiceDate: string;
+  dueDate?: string;
+  department: string;
+  currency: string;
+  amount: number;
+  paymentTerms?: string;
+  status: string;
+  comments?: string;
+}
+
+export function buildPurchaseInvoicesCsvConfig(params: {
+  existingVendorInvoiceRefs: string[];
+  vendorsList: Array<{ id: string; name: string }>;
+  poList: Array<{ id: string; poNumber: string }>;
+  departmentsList: string[];
+  defaultCurrency: string;
+  onCreateInvoice: (row: PiCsvNormalizedRow) => Promise<unknown>;
+}): CsvImportConfig<PiCsvNormalizedRow> {
+  const existingRefs = new Set(params.existingVendorInvoiceRefs.map((r) => r.trim().toLowerCase()).filter(Boolean));
+  const vendorMap = new Map(params.vendorsList.map((v) => [v.name.trim().toLowerCase(), v]));
+  const poMap = new Map(params.poList.map((p) => [p.poNumber.trim().toLowerCase(), p]));
+  const deptMap = new Map(params.departmentsList.map((d) => [d.trim().toLowerCase(), d.trim()]));
+  const vendorOptions = params.vendorsList.map((v) => v.name).filter(Boolean);
+  const currencyOptions = Array.from(new Set([params.defaultCurrency || 'KES', 'USD', 'EUR', 'AED', 'INR', 'KES', 'SAR', 'GBP']));
+
+  return {
+    title: 'Import Purchase Invoices from CSV',
+    description:
+      'Migrate historical or bulk Purchase Invoices via .csv / .tsv (Invoice numbers are auto-generated from your company sequence).',
+    templateFileName: 'purchase-invoices-import-template.csv',
+    excelTemplateEndpoint: '/admin/csv-template/pi',
+    excelTemplateFileName: 'purchase-invoices-import-template.xlsx',
+    requiredHeaders: PI_CSV_REQUIRED_HEADERS,
+    allHeaders: PI_CSV_HEADERS,
+    sampleRow: [
+      'VINV-2026-101',
+      vendorOptions[0] || 'Sample Vendor Ltd',
+      '',
+      new Date().toISOString().slice(0, 10),
+      new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
+      params.departmentsList[0] || 'Finance',
+      params.defaultCurrency || 'KES',
+      '6000',
+      'Net 30',
+      'DRAFT',
+      'Migrated historical invoice',
+    ],
+    previewColumns: [
+      { key: 'Vendor Invoice Ref', label: 'Vendor Inv Ref' },
+      { key: 'Vendor Name', label: 'Vendor Name', options: vendorOptions },
+      { key: 'PO Number', label: 'PO Number' },
+      { key: 'Invoice Date', label: 'Invoice Date' },
+      { key: 'Department', label: 'Department', options: params.departmentsList },
+      { key: 'Currency', label: 'Currency', options: currencyOptions },
+      { key: 'Amount', label: 'Amount' },
+      { key: 'Status', label: 'Status', options: DOCUMENT_STATUS_OPTIONS },
+    ],
+    validateRows: (rows) => {
+      const seenRefs = new Set<string>();
+
+      return rows.map((raw, idx): ValidatedCsvRow<PiCsvNormalizedRow> => {
+        const errors: string[] = [];
+        const warnings: string[] = [];
+
+        const vendorInvoiceNumber = getCsvValue(raw, 'Vendor Invoice Ref');
+        const vendorInput = getCsvValue(raw, 'Vendor Name');
+        const poNumber = getCsvValue(raw, 'PO Number');
+        const invoiceDate = getCsvValue(raw, 'Invoice Date');
+        const dueDate = getCsvValue(raw, 'Due Date');
+        const deptInput = getCsvValue(raw, 'Department');
+        const currency = (getCsvValue(raw, 'Currency') || params.defaultCurrency || 'KES').toUpperCase();
+        const amountRaw = getCsvValue(raw, 'Amount');
+        const paymentTerms = getCsvValue(raw, 'Payment Terms');
+        const docStatusRes = resolveDocumentImportStatus(getCsvValue(raw, 'Status'));
+        if (docStatusRes.error) errors.push(docStatusRes.error);
+        const comments = getCsvValue(raw, 'Comments');
+
+        if (!vendorInput) errors.push('Vendor Name is required');
+        if (!vendorInvoiceNumber) errors.push('Vendor Invoice Ref is required');
+        if (!invoiceDate) {
+          errors.push('Invoice Date is required');
+        } else if (!isValidIsoDateFormat(invoiceDate)) {
+          errors.push('Invoice Date must be YYYY-MM-DD');
+        }
+        if (dueDate) {
+          if (!isValidIsoDateFormat(dueDate)) {
+            errors.push('Due Date must be YYYY-MM-DD');
+          } else if (isValidIsoDateFormat(invoiceDate) && dueDate < invoiceDate) {
+            errors.push('Due Date cannot be before Invoice Date');
+          }
+        }
+
+        if (vendorInvoiceNumber) {
+          const refKey = vendorInvoiceNumber.toLowerCase();
+          if (seenRefs.has(refKey)) errors.push('Duplicate Vendor Invoice Ref in CSV');
+          if (existingRefs.has(refKey)) errors.push('Vendor Invoice Ref already exists in system');
+          seenRefs.add(refKey);
+        }
+
+        const matchedVendor = vendorInput ? vendorMap.get(vendorInput.toLowerCase()) : undefined;
+        if (vendorInput && !matchedVendor) {
+          errors.push(`Vendor "${vendorInput}" not found in Vendors`);
+        }
+
+        let matchedPoId: string | null = null;
+        if (poNumber) {
+          const poMatch = poMap.get(poNumber.toLowerCase());
+          if (poMatch) matchedPoId = poMatch.id;
+          else warnings.push(`PO Number "${poNumber}" not found`);
+        }
+
+        let resolvedDept = deptInput || params.departmentsList[0] || 'Finance';
+        if (deptInput && deptMap.size > 0) {
+          const matched = deptMap.get(deptInput.toLowerCase());
+          if (matched) resolvedDept = matched;
+          else warnings.push(`Department "${deptInput}" not in Company Settings`);
+        }
+
+        if (!/^[A-Z]{3}$/.test(currency)) {
+          errors.push('Currency must be a 3-letter ISO code');
+        }
+
+        const amount = parseNonNegativeNumber(amountRaw);
+        if (amount === null || amount <= 0) errors.push('Amount must be greater than 0');
+
+        const status = errors.length > 0 ? 'error' : warnings.length > 0 ? 'warning' : 'valid';
+        return {
+          rowNumber: idx + 1,
+          raw,
+          status,
+          messages: [...errors, ...warnings],
+          normalized: {
+            vendorInvoiceNumber,
+            vendorId: matchedVendor?.id || '',
+            vendorName: matchedVendor?.name || vendorInput,
+            poId: matchedPoId,
+            poNumber: poNumber || undefined,
+            invoiceDate,
+            dueDate: dueDate || undefined,
+            department: resolvedDept,
+            currency,
+            amount: amount ?? 0,
+            paymentTerms: paymentTerms || undefined,
+            status: docStatusRes.value,
+            comments: comments || undefined,
+          },
+        };
+      });
+    },
+    onImportRows: async (rowsToImport) => {
+      let imported = 0;
+      let failed = 0;
+      const errors: string[] = [];
+      for (const row of rowsToImport) {
+        if (!row.normalized) continue;
+        try {
+          await params.onCreateInvoice(row.normalized);
+          imported += 1;
+        } catch (err) {
+          failed += 1;
+          errors.push(`Row #${row.rowNumber} (${row.normalized.vendorInvoiceNumber}): ${err instanceof Error ? err.message : 'Failed'}`);
+        }
+      }
+      return { imported, failed, errors };
+    },
+  };
+}
+
+// ─── 6. PAYMENT VOUCHERS CSV ─────────────────────────────────────────────────
+
+export const VOUCHER_CSV_HEADERS = [
+  'Vendor Name',
+  'Invoice Ref',
+  'Amount',
+  'Currency',
+  'Payment Method',
+  'Scheduled Date',
+  'Bank Name',
+  'Account Number',
+  'IFSC / Swift Code',
+  'Beneficiary Name',
+  'Status',
+  'Comments',
+];
+
+export const VOUCHER_CSV_REQUIRED_HEADERS = ['Vendor Name', 'Amount', 'Payment Method'];
+
+export const PAYMENT_METHOD_OPTIONS = [
+  'Bank Transfer',
+  'NEFT',
+  'RTGS',
+  'IMPS',
+  'Cheque',
+  'Cash',
+  'M-Pesa',
+  'Wire Transfer',
+  'Card',
+];
+
+export interface VoucherCsvNormalizedRow {
+  vendorId: string;
+  vendorName: string;
+  invoiceRef?: string;
+  amount: number;
+  currency: string;
+  method: string;
+  scheduledAt?: string;
+  bankName?: string;
+  accountNumber?: string;
+  ifscCode?: string;
+  beneficiaryName?: string;
+  status: string;
+  comments?: string;
+}
+
+export function buildPaymentVouchersCsvConfig(params: {
+  existingVoucherNumbers?: string[];
+  vendorsList: Array<{ id: string; name: string }>;
+  defaultCurrency: string;
+  onCreateVoucher: (row: VoucherCsvNormalizedRow) => Promise<unknown>;
+}): CsvImportConfig<VoucherCsvNormalizedRow> {
+  const vendorMap = new Map(params.vendorsList.map((v) => [v.name.trim().toLowerCase(), v]));
+  const methodMap = new Map(PAYMENT_METHOD_OPTIONS.map((m) => [m.toLowerCase(), m]));
+  const vendorOptions = params.vendorsList.map((v) => v.name).filter(Boolean);
+  const currencyOptions = Array.from(new Set([params.defaultCurrency || 'KES', 'USD', 'EUR', 'AED', 'INR', 'KES', 'SAR', 'GBP']));
+
+  return {
+    title: 'Import Payment Vouchers from CSV',
+    description:
+      'Migrate historical or bulk Payment Vouchers via .csv / .tsv (Voucher numbers are auto-generated from your company sequence).',
+    templateFileName: 'payment-vouchers-import-template.csv',
+    excelTemplateEndpoint: '/admin/csv-template/vouchers',
+    excelTemplateFileName: 'payment-vouchers-import-template.xlsx',
+    requiredHeaders: VOUCHER_CSV_REQUIRED_HEADERS,
+    allHeaders: VOUCHER_CSV_HEADERS,
+    sampleRow: [
+      vendorOptions[0] || 'Sample Vendor Ltd',
+      'VINV-2026-101',
+      '6000',
+      params.defaultCurrency || 'KES',
+      'Bank Transfer',
+      new Date().toISOString().slice(0, 10),
+      'Standard Chartered',
+      '0102030405',
+      'SCBLKENX',
+      vendorOptions[0] || 'Sample Vendor Ltd',
+      'DRAFT',
+      'Migrated historical payment voucher',
+    ],
+    previewColumns: [
+      { key: 'Vendor Name', label: 'Vendor Name', options: vendorOptions },
+      { key: 'Invoice Ref', label: 'Invoice Ref' },
+      { key: 'Amount', label: 'Amount' },
+      { key: 'Currency', label: 'Currency', options: currencyOptions },
+      { key: 'Payment Method', label: 'Method', options: PAYMENT_METHOD_OPTIONS },
+      { key: 'Scheduled Date', label: 'Date' },
+      { key: 'Status', label: 'Status', options: DOCUMENT_STATUS_OPTIONS },
+    ],
+    validateRows: (rows) => {
+      return rows.map((raw, idx): ValidatedCsvRow<VoucherCsvNormalizedRow> => {
+        const errors: string[] = [];
+        const warnings: string[] = [];
+
+        const vendorInput = getCsvValue(raw, 'Vendor Name');
+        const invoiceRef = getCsvValue(raw, 'Invoice Ref');
+        const amountRaw = getCsvValue(raw, 'Amount');
+        const currency = (getCsvValue(raw, 'Currency') || params.defaultCurrency || 'KES').toUpperCase();
+        const methodInput = getCsvValue(raw, 'Payment Method');
+        const scheduledAt = getCsvValue(raw, 'Scheduled Date');
+        const bankName = getCsvValue(raw, 'Bank Name');
+        const accountNumber = getCsvValue(raw, 'Account Number');
+        const ifscCode = getCsvValue(raw, 'IFSC / Swift Code');
+        const beneficiaryName = getCsvValue(raw, 'Beneficiary Name');
+        const docStatusRes = resolveDocumentImportStatus(getCsvValue(raw, 'Status'));
+        if (docStatusRes.error) errors.push(docStatusRes.error);
+        const comments = getCsvValue(raw, 'Comments');
+
+        if (!vendorInput) errors.push('Vendor Name is required');
+        if (!methodInput) errors.push('Payment Method is required');
+
+        const matchedVendor = vendorInput ? vendorMap.get(vendorInput.toLowerCase()) : undefined;
+        if (vendorInput && !matchedVendor) {
+          errors.push(`Vendor "${vendorInput}" not found in Vendors`);
+        }
+
+        const amount = parseNonNegativeNumber(amountRaw);
+        if (amount === null || amount <= 0) errors.push('Amount must be greater than 0');
+
+        if (!/^[A-Z]{3}$/.test(currency)) {
+          errors.push('Currency must be a 3-letter ISO code');
+        }
+
+        let resolvedMethod = methodInput;
+        if (methodInput) {
+          const matched = methodMap.get(methodInput.toLowerCase());
+          if (matched) resolvedMethod = matched;
+          else warnings.push(`Payment Method "${methodInput}" is not standard`);
+        }
+
+        if (scheduledAt && !isValidIsoDateFormat(scheduledAt)) {
+          errors.push('Scheduled Date must be YYYY-MM-DD');
+        }
+
+        const status = errors.length > 0 ? 'error' : warnings.length > 0 ? 'warning' : 'valid';
+        return {
+          rowNumber: idx + 1,
+          raw,
+          status,
+          messages: [...errors, ...warnings],
+          normalized: {
+            vendorId: matchedVendor?.id || '',
+            vendorName: matchedVendor?.name || vendorInput,
+            invoiceRef: invoiceRef || undefined,
+            amount: amount ?? 0,
+            currency,
+            method: resolvedMethod,
+            scheduledAt: scheduledAt || undefined,
+            bankName: bankName || undefined,
+            accountNumber: accountNumber || undefined,
+            ifscCode: ifscCode || undefined,
+            beneficiaryName: beneficiaryName || undefined,
+            status: docStatusRes.value,
+            comments: comments || undefined,
+          },
+        };
+      });
+    },
+    onImportRows: async (rowsToImport) => {
+      let imported = 0;
+      let failed = 0;
+      const errors: string[] = [];
+      for (const row of rowsToImport) {
+        if (!row.normalized) continue;
+        try {
+          await params.onCreateVoucher(row.normalized);
+          imported += 1;
+        } catch (err) {
+          failed += 1;
+          errors.push(`Row #${row.rowNumber} (${row.normalized.vendorName}): ${err instanceof Error ? err.message : 'Failed'}`);
         }
       }
       return { imported, failed, errors };

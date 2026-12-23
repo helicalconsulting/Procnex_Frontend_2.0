@@ -16,8 +16,16 @@ import {
   CheckSquare,
   SlidersHorizontal,
   Filter,
+  Download,
+  Upload,
 } from 'lucide-react';
 import { purchaseRequisitionService, type PurchaseRequisition } from '../../services/purchaseRequisitionService';
+import { purchaseOrderService } from '../../services/purchaseOrderService';
+import { vendorService } from '../../services/vendorService';
+import { companySettingsService } from '../../services/companySettingsService';
+import { CsvImportModal } from '../../components/shared/CsvImportModal';
+import { exportCsvFile } from '../../utils/csv';
+import { buildPurchaseOrdersCsvConfig, PO_CSV_HEADERS } from '../../utils/moduleCsvConfigs';
 import { sseClient } from '../../services/sseClient';
 import { useAuth } from '../../context/AuthContext';
 import { useCurrency } from '../../components/shared/CurrencyMaster';
@@ -135,6 +143,21 @@ export default function POCreationListPage() {
   const [showBatchDeleteModal, setShowBatchDeleteModal] = useState(false);
   const [batchDeleting, setBatchDeleting] = useState(false);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
+  const [importModalOpen, setImportModalOpen] = useState(false);
+  const [csvVendors, setCsvVendors] = useState<Array<{ id: string; name: string }>>([]);
+  const [csvDepartments, setCsvDepartments] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (!importModalOpen) return;
+    vendorService
+      .list()
+      .then((list) => setCsvVendors(list.map((v) => ({ id: String(v.id), name: v.name })).filter((v) => v.name)))
+      .catch(() => {});
+    companySettingsService
+      .listDepartments()
+      .then((deps) => setCsvDepartments(deps.map((d) => d.name).filter(Boolean)))
+      .catch(() => {});
+  }, [importModalOpen]);
 
   const [searchParams] = useSearchParams();
   const [searchTerm, setSearchTerm] = useState(() => searchParams.get('search') || searchParams.get('q') || '');
@@ -165,6 +188,57 @@ export default function POCreationListPage() {
   const [visibleKeys, setVisibleKeys] = useState<Set<string>>(defaultVisible);
   const [showColPanel, setShowColPanel] = useState(false);
   const colBtnRef = useRef<HTMLButtonElement>(null);
+
+  const handleExportPoCsv = useCallback(() => {
+    const rows = requisitions.map((r) => {
+      const firstItem = Array.isArray(r.items) && r.items.length > 0 ? r.items[0] : null;
+      return [
+        r.vendorName || '',
+        r.department || '',
+        r.currency || companyDefaultCurrency || 'KES',
+        firstItem?.itemName || r.title || 'Purchase Order Item',
+        firstItem?.quantity ?? 1,
+        firstItem?.unitPrice ?? r.grandTotal ?? 0,
+        r.deliveryDate ? String(r.deliveryDate).slice(0, 10) : '',
+        r.paymentTerms || '',
+        r.status || 'DRAFT',
+        r.notes || '',
+      ];
+    });
+    exportCsvFile('purchase-orders-export.csv', PO_CSV_HEADERS, rows);
+    setToast({ message: `Exported ${rows.length} purchase order(s) to CSV.`, type: 'success' });
+  }, [requisitions, companyDefaultCurrency]);
+
+  const poCsvConfig = useMemo(
+    () =>
+      buildPurchaseOrdersCsvConfig({
+        existingPoNumbers: requisitions.map((r) => r.poNumber || '').filter(Boolean),
+        vendorsList: csvVendors,
+        departmentsList: csvDepartments,
+        defaultCurrency: companyDefaultCurrency || 'KES',
+        onCreatePO: (row) =>
+          purchaseOrderService.createStandalonePO({
+            vendorId: row.vendorId,
+            department: row.department,
+            currency: row.currency,
+            totalAmount: row.totalAmount,
+            expectedDeliveryDate: row.expectedDeliveryDate,
+            paymentTerms: row.paymentTerms,
+            notes: row.notes,
+            status: row.status || 'DRAFT',
+            items: [
+              {
+                itemName: row.itemName,
+                quantity: row.quantity,
+                unitPrice: row.unitPrice,
+                totalPrice: row.totalAmount,
+                currency: row.currency,
+              },
+            ],
+          }),
+      }),
+    [requisitions, csvVendors, csvDepartments, companyDefaultCurrency]
+  );
 
   const fetchRequisitions = useCallback(async (showSpinner = false) => {
     if (showSpinner) setLoading(true);
@@ -404,13 +478,23 @@ export default function POCreationListPage() {
         title="PO Creation"
         description="Create, review and release purchase orders from one clear workspace."
         actions={
-          <Button
-            onClick={canCreatePO ? () => navigate('/procurement/create-purchase-order') : undefined}
-            disabled={!canCreatePO}
-            title={!canCreatePO ? 'You do not have permission to create Purchase Orders.' : 'Create new Purchase Order'}
-          >
-            <Plus /> New purchase order
-          </Button>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Button type="button" variant="outline" onClick={handleExportPoCsv}>
+              <Download className="size-4" /> Export CSV
+            </Button>
+            {canCreatePO && (
+              <Button type="button" variant="outline" onClick={() => setImportModalOpen(true)}>
+                <Upload className="size-4" /> Import CSV
+              </Button>
+            )}
+            <Button
+              onClick={canCreatePO ? () => navigate('/procurement/create-purchase-order') : undefined}
+              disabled={!canCreatePO}
+              title={!canCreatePO ? 'You do not have permission to create Purchase Orders.' : 'Create new Purchase Order'}
+            >
+              <Plus /> New purchase order
+            </Button>
+          </div>
         }
       />
 
@@ -834,6 +918,19 @@ export default function POCreationListPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <CsvImportModal
+        open={importModalOpen}
+        onOpenChange={setImportModalOpen}
+        config={poCsvConfig}
+        onComplete={async (res) => {
+          await fetchRequisitions(false);
+          setToast({
+            message: `CSV Import: ${res.imported} imported, ${res.failed} failed`,
+            type: res.failed > 0 && res.imported === 0 ? 'error' : 'success',
+          });
+        }}
+      />
     </PageFrame>
   );
 }

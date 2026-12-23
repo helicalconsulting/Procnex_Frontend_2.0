@@ -232,6 +232,11 @@ async function fetchApi<T>(
   const timeoutMs = requestTimeoutMs ?? Number(import.meta.env.VITE_API_TIMEOUT_MS || 45000);
   const controller = new AbortController();
   const t = setTimeout(() => controller.abort(), timeoutMs);
+  const isFormData = typeof FormData !== 'undefined' && fetchOptions.body instanceof FormData;
+  const baseHeaders = authHeaders(undefined, path);
+  if (isFormData) {
+    delete baseHeaders['Content-Type'];
+  }
   try {
     res = await fetch(`${API_BASE}${path}`, {
       ...fetchOptions,
@@ -239,7 +244,7 @@ async function fetchApi<T>(
       credentials: 'include',
       signal: controller.signal,
       headers: {
-        ...authHeaders(undefined, path),
+        ...baseHeaders,
         ...(fetchOptions.headers as Record<string, string> | undefined),
       },
     });
@@ -285,7 +290,7 @@ async function fetchApi<T>(
     if (!json.success) {
       throw new ApiError(json.error || 'Request failed', json.code, res.status);
     }
-    return json.data as T;
+    return (json.data !== undefined ? json.data : json) as T;
   }
 
   return json as T;

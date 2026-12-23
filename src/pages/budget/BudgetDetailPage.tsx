@@ -47,8 +47,24 @@ export default function BudgetDetailPage() {
     if (!id) return;
     setLoading(true);
     try {
-      const res = await budgetApi.getById(id);
-      setData(res);
+      const res: any = await budgetApi.getById(id);
+      if (res?.budget) {
+        setData(res);
+      } else if (res?.id) {
+        let ledgerItems = res.ledgerItems || [];
+        try {
+          const ledgerRes = await budgetApi.getLedger(id, { limit: 100 });
+          if (Array.isArray(ledgerRes?.items)) ledgerItems = ledgerRes.items;
+        } catch {}
+        setData({
+          budget: res,
+          lines: res.lines || [],
+          ledgerItems,
+          srmAnalytics: res.srmAnalytics || null,
+        });
+      } else {
+        setData(null);
+      }
     } catch (err) {
       console.error('Failed to load budget detail', err);
     } finally {
@@ -92,7 +108,7 @@ export default function BudgetDetailPage() {
       <PageFrame className="space-y-4">
         <Card className="p-8 text-center space-y-4 max-w-md mx-auto">
           <p className="text-destructive text-sm font-semibold">Budget not found</p>
-          <Button variant="outline" onClick={() => navigate('/budget')}>
+          <Button variant="outline" onClick={() => navigate('/procurement/budgets')}>
             Back to Budgets
           </Button>
         </Card>

@@ -5,6 +5,7 @@ import { useDialogFocus } from '../../hooks/useDialogFocus';
 import { quoteDate } from '../../components/vendor/quotationFormatting';
 import QuotationPaymentTerms from '../../components/vendor/QuotationPaymentTerms';
 import { useServiceData } from '../../hooks/useServiceData';
+import { sseClient } from '../../services/sseClient';
 import { useColumnPreferences, type ColumnDef } from '../../hooks/useColumnPreferences';
 import {
   vendorPortalService,
@@ -200,10 +201,25 @@ export default function VendorQuotationsPage() {
   const [searchParams] = useSearchParams();
   const urlSearch = searchParams.get('search') || searchParams.get('rfq') || '';
 
-  const { data: quotations, loading, error } = useServiceData(
+  const { data: quotations, loading, error, reload } = useServiceData(
     () => vendorPortalService.listQuotations().then((list) => list.map(mapRow)),
     [] as VendorQuotation[]
   );
+
+  // Real-time SSE sync when a quotation is submitted (including via Open/Custom Tender link)
+  useEffect(() => {
+    const handleEvent = () => {
+      reload();
+    };
+    const unsubNotif = sseClient.on('vendor_notification', handleEvent);
+    const unsubRfq = sseClient.on('rfq_status_changed', handleEvent);
+    const unsubQuot = sseClient.on('quotation_received', handleEvent);
+    return () => {
+      unsubNotif();
+      unsubRfq();
+      unsubQuot();
+    };
+  }, [reload]);
 
   const [search, setSearch] = useState(urlSearch);
 

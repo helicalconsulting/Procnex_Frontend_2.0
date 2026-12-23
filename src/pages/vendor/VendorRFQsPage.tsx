@@ -14,8 +14,12 @@ import {
   FileText, Search, ChevronDown, Clock, Send, X,
   CheckCircle2, AlertTriangle, RotateCcw, Plus,
   Minus, Maximize2, Minimize2, ChevronUp, ChevronRight, Eye,
-  Trash2, Pencil, Shield, Upload, Sliders, ClipboardList,
+  Trash2, Pencil, Shield, Upload, Sliders, ClipboardList, Printer,
 } from 'lucide-react';
+import {
+  PrintTenderTemplateModal,
+  type PrintableTenderData,
+} from '../../components/admin/company-settings/PrintTenderTemplateModal';
 import { CurrencySelector, CurrencyAmountInput, useCurrency } from '../../components/shared/CurrencyMaster';
 import ActionSendingOverlay from '../../components/shared/ActionSendingOverlay';
 import { useSuccessModal } from '../../context/SuccessModalContext';
@@ -334,6 +338,7 @@ export default function VendorRFQsPage() {
   } | null>(null);
   const [kpiFilter, setKpiFilter] = useState<RFQStatus | 'DEADLINE_SOON' | null>(null);
   const [expandedRFQ, setExpandedRFQ] = useState<string | null>(null);
+  const [printTenderData, setPrintTenderData] = useState<PrintableTenderData | null>(null);
   const [returnToast, setReturnToast] = useState<string | null>(null);
   const [quotModal, setQuotModal] = useState<VendorRFQ | null>(null);
   const [quotPrices, setQuotPrices] = useState<Record<number, number>>({});
@@ -462,16 +467,30 @@ export default function VendorRFQsPage() {
     }
   }, [companyDefaultCurrency]);
 
-  // ── SSE real-time reload: when vendor notification arrives, refresh data ──
+  // ── SSE real-time reload: when vendor notification or RFQ status event arrives, refresh data ──
   useEffect(() => {
     const handleNotification = (data: unknown) => {
       const notif = data as { type?: string };
-      if (notif?.type === 'QUOTATION_RETURNED' || notif?.type === 'QUOTATION_APPROVED' || notif?.type === 'QUOTATION_REJECTED') {
+      if (
+        notif?.type === 'QUOTATION_SUBMITTED' ||
+        notif?.type === 'QUOTATION_RETURNED' ||
+        notif?.type === 'QUOTATION_APPROVED' ||
+        notif?.type === 'QUOTATION_REJECTED'
+      ) {
         reload();
       }
     };
-    const unsub = sseClient.on('vendor_notification', handleNotification);
-    return unsub;
+    const handleStatusOrQuote = () => {
+      reload();
+    };
+    const unsubNotif = sseClient.on('vendor_notification', handleNotification);
+    const unsubRfq = sseClient.on('rfq_status_changed', handleStatusOrQuote);
+    const unsubQuot = sseClient.on('quotation_received', handleStatusOrQuote);
+    return () => {
+      unsubNotif();
+      unsubRfq();
+      unsubQuot();
+    };
   }, [reload]);
 
   // ── Toast for returned quotations — only on initial load ──
@@ -526,6 +545,65 @@ export default function VendorRFQsPage() {
     if (days <= 5) return { text: `${days}d left`, cls: 'soon' };
     return { text: `${days}d left`, cls: 'normal' };
   };
+
+  const handlePrintTenderRfq = useCallback((rfq: VendorRFQ) => {
+    const bidLines: string[] = [];
+    if (rfq.bidSecurityRequired) {
+      const val = rfq.bidSecurityMinValue ?? rfq.bidSecurityValue;
+      const curr = rfq.bidSecurityCurrency || '';
+      const vald = rfq.bidSecurityMinValidity ?? rfq.bidSecurityValidityValue;
+      bidLines.push(
+        `Bid Security Required${val != null ? `: ${curr ? curr + ' ' : ''}${val}` : ''}${vald != null ? ` (Min Validity: ${vald} ${rfq.bidSecurityValidityUnit || 'days'})` : ''}`
+      );
+    }
+    if (rfq.bidBondRequired) {
+      const val = rfq.bidBondMinValue;
+      const curr = rfq.bidBondMinCurrency || rfq.bidBondCurrency || '';
+      const vald = rfq.bidBondMinValidity;
+      bidLines.push(
+        `Bid Bond Required${val != null ? `: ${curr ? curr + ' ' : ''}${val}` : ''}${vald != null ? ` (Min Validity: ${vald} days)` : ''}`
+      );
+    }
+
+    const mappedCats = (rfq.evaluationCategories || []).map((cat, cIdx) => ({
+      id: `v-cat-${cIdx}`,
+      name: cat.name,
+      weightage: Number(cat.weightage) || 0,
+      enabled: cat.enabled ?? true,
+      expanded: false,
+      subParameters: (cat.subParameters || []).map((sp, pIdx) => ({
+        id: `v-sp-${cIdx}-${pIdx}`,
+        name: sp.name,
+        source: 'custom' as const,
+        enabled: sp.enabled ?? true,
+        required: sp.required ?? false,
+        weightage: Number(sp.weightage) || 0,
+        maxScore: sp.maxScore,
+        description: sp.description,
+      })),
+    }));
+
+    setPrintTenderData({
+      name: rfq.title,
+      rfqNumber: rfq.rfqNumber,
+      status: rfq.status,
+      department: rfq.department,
+      buyerCompany: rfq.buyerCompany,
+      deadline: rfq.deadline,
+      createdAt: rfq.createdAt,
+      businessRequirements: rfq.description || null,
+      bidSecuritySummary: bidLines,
+      items: (rfq.items || []).map((it) => ({
+        name: it.name,
+        description: it.description,
+        quantity: it.quantity,
+        unit: it.unit,
+        expectedDate: it.expectedDate,
+      })),
+      customFields: rfq.customFields,
+      evaluationCategories: mappedCats,
+    });
+  }, []);
 
   // Open quotation modal
   const openQuotModal = useCallback(async (rfq: VendorRFQ) => {
@@ -1165,6 +1243,17 @@ export default function VendorRFQsPage() {
                   )}
                   {rfq.status === 'CANCELLED' && !rfq.latestQuotationId && (
                     <Button variant="outline" size="sm" disabled className="opacity-60 cursor-not-allowed">Cancelled</Button>
+                  )}
+                  {(rfq.rfqType === 'TENDER' ||
+                    rfq.rfqType === 'CUSTOM' ||
+                    (rfq.evaluationCategories && rfq.evaluationCategories.length > 0)) && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => handlePrintTenderRfq(rfq)}
+                    >
+                      <Printer size={14} /> Print Tender
+                    </Button>
                   )}
                   <button className="rfq-details-link text-xs" aria-expanded={expanded} aria-controls={`rfq-details-${rfq.id}`} onClick={() => setExpandedRFQ(expanded ? null : rfq.id)}>{expanded ? 'Hide requirements' : 'View requirements'}<ChevronDown size={14} style={{ transform: expanded ? 'rotate(180deg)' : undefined }} /></button>
                 </div>
@@ -2101,6 +2190,12 @@ export default function VendorRFQsPage() {
             </div>
           </>, document.body
         )}
+
+      <PrintTenderTemplateModal
+        open={Boolean(printTenderData)}
+        onClose={() => setPrintTenderData(null)}
+        data={printTenderData}
+      />
 
       <ActionSendingOverlay
         isOpen={Boolean(actionSendingState?.isOpen)}

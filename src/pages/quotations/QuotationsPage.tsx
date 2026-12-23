@@ -43,6 +43,9 @@ import { isL2OrHigherUser } from '../../utils/rbac';
 import { CreatorLevelPromptModal } from '../../components/shared/CreatorLevelPromptModal';
 import { Button } from '../../components/ui/button';
 import { Card } from '../../components/ui/card';
+import { budgetApi, type SpendValidationResponse } from '../../api/budgetApi';
+import { BudgetExceededModal } from '../../components/budget/BudgetExceededModal';
+import { loadBudgetLogicSettings } from '../../components/admin/company-settings/budgetLogicModel';
 import { Input, Textarea } from '../../components/ui/input';
 import { Badge } from '../../components/ui/badge';
 import { DetailTabs, DetailTabPanel } from '../../components/ui/detail-tabs';
@@ -69,6 +72,7 @@ interface QuotationAttachment {
 
 interface MockQuotation {
   id: number | string; rfqId: number | string; rfqNumber: string; rfqTitle?: string; vendorName: string; vendorEmail: string;
+  vendorStatus?: string; isExternalVendor?: boolean;
   vendorInitials: string; avatarMod: string; totalPrice: string;
   totalPriceNum: number; currency?: string; leadTimeDays: number; paymentTerms: string;
   paymentPlanSnapshot?: Array<{ title: string; percentage: number }> | null;
@@ -146,7 +150,14 @@ const ALL_LISTING_COLUMNS: ListingColumnDef[] = [
       <div className="quot-listing-table__vendor">
         <span className={`quot-listing-table__avatar quot-listing-table__avatar--${q.avatarMod}`}>{q.vendorInitials}</span>
         <div className="quot-listing-table__vendor-info">
-          <span className="quot-listing-table__vendor-name">{q.vendorName}</span>
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <span className="quot-listing-table__vendor-name">{q.vendorName}</span>
+            {q.isExternalVendor && (
+              <span className="inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800 border border-amber-200 dark:bg-amber-900/30 dark:text-amber-300 dark:border-amber-700/50">
+                External Vendor
+              </span>
+            )}
+          </div>
           <span className="quot-listing-table__vendor-email">{q.vendorEmail}</span>
         </div>
       </div>
@@ -313,6 +324,8 @@ function mapQuotationToRow(q: Quotation): MockQuotation {
     vendorId: q.vendorId || vendor?.id || (q as any).vendor_id,
     vendorName: name,
     vendorEmail: vendor?.email || '',
+    vendorStatus: (vendor as any)?.status || undefined,
+    isExternalVendor: (vendor as any)?.status === 'EXTERNAL_PUBLIC',
     vendorInitials: initials,
     avatarMod: String((q.vendorId % 6) + 1),
     totalPrice: price.toLocaleString('en-IN'),
@@ -1617,7 +1630,14 @@ function ViewQuotationModal({
                         {q.vendorName.slice(0, 2).toUpperCase()}
                       </div>
                       <div>
-                        <div className="quot-eval-sap__obj-title">{q.vendorName}</div>
+                        <div className="quot-eval-sap__obj-title flex items-center gap-2 flex-wrap">
+                          <span>{q.vendorName}</span>
+                          {q.isExternalVendor && (
+                            <span className="inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800 border border-amber-200 dark:bg-amber-900/30 dark:text-amber-300 dark:border-amber-700/50">
+                              External Vendor
+                            </span>
+                          )}
+                        </div>
                         <div className="quot-eval-sap__obj-subtitle">{q.rfqNumber} · {evalTabState.data?.isTender ? 'Tender Evaluation' : 'RFQ Evaluation'}</div>
                       </div>
                     </div>
@@ -2177,39 +2197,52 @@ function QuotationAcceptedModalInner({
 
         {/* Post-Award Option Buttons (Create PO / Create Contract) — ONLY shown if authorized and not yet created */}
         {canShowOptions && ((!q.hasPO && q.postAwardDecision !== 'PO_CREATED') || (!q.hasContract && q.postAwardDecision !== 'CONTRACT_CREATED')) && (
-          <div className="qam-accepted__options">
-            {(!q.hasPO && q.postAwardDecision !== 'PO_CREATED') && (
-              <button
-                type="button"
-                className="qam-accepted__option-btn qam-accepted__option-btn--po"
-                onClick={onCreatePO}
-              >
-                <div className="qam-accepted__option-icon qam-accepted__option-icon--po">
-                  <ShoppingCart size={20} />
-                </div>
-                <div className="qam-accepted__option-info">
-                  <span className="qam-accepted__option-title">Create Purchase Order</span>
-                  <span className="qam-accepted__option-desc">Generate PO linked to this accepted quotation</span>
-                </div>
-              </button>
+          <>
+            {q.isExternalVendor && (
+              <div style={{ marginBottom: 10, padding: '8px 12px', borderRadius: 8, background: '#fffbeb', border: '1px solid #fde68a', fontSize: 12, color: '#92400e', fontWeight: 600 }}>
+                External vendor: Onboard or add this vendor to the system before creating a Purchase Order or Contract.
+              </div>
             )}
+            <div className="qam-accepted__options">
+              {(!q.hasPO && q.postAwardDecision !== 'PO_CREATED') && (
+                <button
+                  type="button"
+                  className="qam-accepted__option-btn qam-accepted__option-btn--po"
+                  onClick={() => !q.isExternalVendor && onCreatePO()}
+                  disabled={Boolean(q.isExternalVendor)}
+                  title={q.isExternalVendor ? 'Onboard or add this external vendor to the system before creating a PO.' : undefined}
+                  style={q.isExternalVendor ? { opacity: 0.5, cursor: 'not-allowed' } : undefined}
+                >
+                  <div className="qam-accepted__option-icon qam-accepted__option-icon--po">
+                    <ShoppingCart size={20} />
+                  </div>
+                  <div className="qam-accepted__option-info">
+                    <span className="qam-accepted__option-title">Create Purchase Order</span>
+                    <span className="qam-accepted__option-desc">Generate PO linked to this accepted quotation</span>
+                  </div>
+                </button>
+              )}
 
-            {(!q.hasContract && q.postAwardDecision !== 'CONTRACT_CREATED') && (
-              <button
-                type="button"
-                className="qam-accepted__option-btn qam-accepted__option-btn--contract"
-                onClick={onCreateContract}
-              >
-                <div className="qam-accepted__option-icon qam-accepted__option-icon--contract">
-                  <FileText size={20} />
-                </div>
-                <div className="qam-accepted__option-info">
-                  <span className="qam-accepted__option-title">Create Contract</span>
-                  <span className="qam-accepted__option-desc">Select contract template and generate agreement</span>
-                </div>
-              </button>
-            )}
-          </div>
+              {(!q.hasContract && q.postAwardDecision !== 'CONTRACT_CREATED') && (
+                <button
+                  type="button"
+                  className="qam-accepted__option-btn qam-accepted__option-btn--contract"
+                  onClick={() => !q.isExternalVendor && onCreateContract()}
+                  disabled={Boolean(q.isExternalVendor)}
+                  title={q.isExternalVendor ? 'Onboard or add this external vendor to the system before creating a contract.' : undefined}
+                  style={q.isExternalVendor ? { opacity: 0.5, cursor: 'not-allowed' } : undefined}
+                >
+                  <div className="qam-accepted__option-icon qam-accepted__option-icon--contract">
+                    <FileText size={20} />
+                  </div>
+                  <div className="qam-accepted__option-info">
+                    <span className="qam-accepted__option-title">Create Contract</span>
+                    <span className="qam-accepted__option-desc">Select contract template and generate agreement</span>
+                  </div>
+                </button>
+              )}
+            </div>
+          </>
         )}
 
         {/* Footer Actions */}
@@ -2705,11 +2738,15 @@ export default function QuotationsPage() {
     const unsubChain = sseClient.on('approval_chain_complete', onChainComplete);
     const unsubLevel = sseClient.on('approval_level_complete', refreshAll);
     const unsubReceived = sseClient.on('quotation_received', refreshAll);
+    const unsubVendorApproved = sseClient.on('vendor_approved', refreshAll);
+    const unsubVendorQueue = sseClient.on('vendor_queue_updated', refreshAll);
     return () => {
       unsubStatus();
       unsubChain();
       unsubLevel();
       unsubReceived();
+      unsubVendorApproved();
+      unsubVendorQueue();
     };
   }, [reload, reloadAllQuotations]);
 
@@ -2734,6 +2771,7 @@ export default function QuotationsPage() {
   }, [compareModalOpen, reloadAllQuotations, reload]);
 
   const [statusFilter, setStatusFilter]             = useState<string | null>(null);
+  const [vendorSourceFilter, setVendorSourceFilter] = useState<'ALL' | 'REGISTERED' | 'EXTERNAL'>('ALL');
   const [search, setSearch]                           = useState('');
   const [listingPage, setListingPage]                 = useState(1);
   const listingPerPage = 8;
@@ -2761,6 +2799,17 @@ export default function QuotationsPage() {
     setCompareModalOpen(false);
   }, []);
   const [activeModal, setActiveModal]                 = useState<ActiveModal | null>(null);
+  const [quotBudgetValidation, setQuotBudgetValidation] = useState<SpendValidationResponse | null>(null);
+  const [pendingQuotAcceptArgs, setPendingQuotAcceptArgs] = useState<{
+    id: number | string;
+    apiStatus: string;
+    comment: string;
+    displayStatus: QuotStatus;
+    previousStatus: QuotStatus;
+    quotation: MockQuotation;
+    type: ModalType;
+    returnTarget?: string;
+  } | null>(null);
   const [viewPlanQuotation, setViewPlanQuotation] = useState<{ name: string; milestones: Array<{ id: string; title: string; percentage: number }> } | null>(null);
   const [postAwardQuotation, setPostAwardQuotation] = useState<MockQuotation | null>(null);
   const [pendingApprovalQuotation, setPendingApprovalQuotation] = useState<MockQuotation | null>(null);
@@ -2821,10 +2870,16 @@ export default function QuotationsPage() {
   // null filter = all quotations (so completed approvals still show)
   // specific status = exact match
   const statusFilteredQuotations = useMemo(() => {
-    if (!statusFilter) {
-      return validQuotations;
+    let list = validQuotations;
+    if (vendorSourceFilter === 'EXTERNAL') {
+      list = list.filter((q) => q.isExternalVendor);
+    } else if (vendorSourceFilter === 'REGISTERED') {
+      list = list.filter((q) => !q.isExternalVendor);
     }
-    return validQuotations.filter((q) => {
+    if (!statusFilter) {
+      return list;
+    }
+    return list.filter((q) => {
       const disp = getDisplayStatus(q);
       const isApprovedByMe = isQuotationApprovedByUser(q);
 
@@ -2839,7 +2894,7 @@ export default function QuotationsPage() {
       }
       return disp === statusFilter || q.status === statusFilter;
     });
-  }, [validQuotations, statusFilter]);
+  }, [validQuotations, statusFilter, vendorSourceFilter]);
 
 
 
@@ -3451,6 +3506,11 @@ export default function QuotationsPage() {
   // ── Client-side filter by search + status for the listing view ──
   const filteredQuotations = useMemo(() => {
     let list = scoredQuotations;
+    if (vendorSourceFilter === 'EXTERNAL') {
+      list = list.filter((q) => q.isExternalVendor);
+    } else if (vendorSourceFilter === 'REGISTERED') {
+      list = list.filter((q) => !q.isExternalVendor);
+    }
     if (statusFilter) {
       list = list.filter((q) => {
         const disp = getDisplayStatus(q);
@@ -3479,7 +3539,7 @@ export default function QuotationsPage() {
       );
     }
     return list;
-  }, [scoredQuotations, search, statusFilter]);
+  }, [scoredQuotations, search, statusFilter, vendorSourceFilter]);
 
   interface RfqGroup {
     rfqNumber: string;
@@ -3869,6 +3929,40 @@ export default function QuotationsPage() {
     };
     const displayStatus = type ? (displayStatusMap[type] || 'ACCEPTED') : 'ACCEPTED';
     const apiStatus = type ? (apiStatusMap[type] || 'ACCEPTED') : 'ACCEPTED';
+
+    // Budget Check on Quotation Award (if configured and budgetLineId is linked)
+    if (type === 'accept') {
+      const budgetSettings = loadBudgetLogicSettings();
+      const awardCfg = budgetSettings.checkPoints?.quotationAward;
+      const linkedBudgetLineId = (modal.quotation as any).budgetLineId || (modal.quotation as any).rfq?.budgetLineId;
+      const awardAmount = Number((modal.quotation as any).totalPriceNum ?? (modal.quotation as any).totalPrice ?? 0);
+      if (awardCfg?.enabled !== false && linkedBudgetLineId && awardAmount > 0) {
+        try {
+          const checkRes = await budgetApi.checkAvailability({
+            documentType: 'PO',
+            budgetLineId: String(linkedBudgetLineId),
+            amount: awardAmount,
+            currency: modal.quotation.currency || 'KES',
+          });
+          if (!checkRes.allowed) {
+            setQuotBudgetValidation(checkRes);
+            setPendingQuotAcceptArgs({
+              id,
+              apiStatus,
+              comment,
+              displayStatus,
+              previousStatus,
+              quotation: modal.quotation,
+              type,
+              returnTarget,
+            });
+            return;
+          }
+        } catch (bErr) {
+          console.warn('Quotation award budget check failed, proceeding:', bErr);
+        }
+      }
+    }
 
     // ⚡ INSTANTLY (0ms) close the modal so user sees table status update right away!
     closeModal();
@@ -4429,8 +4523,13 @@ export default function QuotationsPage() {
                 </button>
               )}
               <div className="quot-compare__supplier-info">
-                <div className="flex items-center gap-1.5 min-w-0">
+                <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
                   <span className="quot-compare__supplier-name truncate">{s.vendorName}</span>
+                  {s.isExternalVendor && (
+                    <span className="inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800 border border-amber-200 dark:bg-amber-900/30 dark:text-amber-300 dark:border-amber-700/50 flex-shrink-0">
+                      External Vendor
+                    </span>
+                  )}
                   {vendorCtx?.hasHistory && (
                     <button
                       type="button"
@@ -4573,9 +4672,15 @@ export default function QuotationsPage() {
                     <button
                       type="button"
                       className="quot-sap-btn quot-sap-btn--po"
-                      title={!canCreatePO ? "Admin has not allowed this action. You do not have permission to create purchase orders." : "Create Purchase Order for this accepted quotation"}
+                      title={
+                        s.isExternalVendor
+                          ? "External vendor must be onboarded/added to the system before creating a PO."
+                          : !canCreatePO
+                          ? "Admin has not allowed this action. You do not have permission to create purchase orders."
+                          : "Create Purchase Order for this accepted quotation"
+                      }
                       onClick={() => {
-                        if (!canCreatePO) return;
+                        if (!canCreatePO || s.isExternalVendor) return;
                         const targetRfqId = s.rfqId;
                         const targetRfqNum = s.rfqNumber;
                         const updatePOGen = (q: MockQuotation): MockQuotation => {
@@ -4588,8 +4693,8 @@ export default function QuotationsPage() {
                         setAllQuotations(prev => prev.map(updatePOGen));
                         navigate(`/procurement/purchase-requisition/${s.rfqId}`);
                       }}
-                      disabled={!canCreatePO}
-                      style={!canCreatePO ? { opacity: 0.5, cursor: 'not-allowed', pointerEvents: 'auto' } : undefined}
+                      disabled={!canCreatePO || Boolean(s.isExternalVendor)}
+                      style={(!canCreatePO || s.isExternalVendor) ? { opacity: 0.5, cursor: 'not-allowed', pointerEvents: 'auto' } : undefined}
                     >
                       <ShoppingCart size={13} />
                       <span>Create PO</span>
@@ -4599,14 +4704,20 @@ export default function QuotationsPage() {
                     <button
                       type="button"
                       className="quot-sap-btn quot-sap-btn--contract"
-                      title={!canCreateContract ? "Admin has not allowed this action. You do not have permission to create contracts." : "Create Contract agreement for this accepted quotation"}
+                      title={
+                        s.isExternalVendor
+                          ? "External vendor must be onboarded/added to the system before creating a contract."
+                          : !canCreateContract
+                          ? "Admin has not allowed this action. You do not have permission to create contracts."
+                          : "Create Contract agreement for this accepted quotation"
+                      }
                       onClick={() => {
-                        if (!canCreateContract) return;
+                        if (!canCreateContract || s.isExternalVendor) return;
                         setPostAwardQuotation(s);
                         setShowTemplateSelect(true);
                       }}
-                      disabled={!canCreateContract}
-                      style={!canCreateContract ? { opacity: 0.5, cursor: 'not-allowed', pointerEvents: 'auto' } : undefined}
+                      disabled={!canCreateContract || Boolean(s.isExternalVendor)}
+                      style={(!canCreateContract || s.isExternalVendor) ? { opacity: 0.5, cursor: 'not-allowed', pointerEvents: 'auto' } : undefined}
                     >
                       <FileText size={13} />
                       <span>Create Contract</span>
@@ -4615,8 +4726,13 @@ export default function QuotationsPage() {
                   {(!s.hasPO && !s.hasContract && s.postAwardDecision !== 'PO_CREATED' && s.postAwardDecision !== 'CONTRACT_CREATED') && (
                     <button
                       className="quot-table__action-btn quot-table__action-btn--danger"
-                      title="Cancel Acceptance"
-                      onClick={() => openModal('reject', s)}
+                      title={s.isExternalVendor ? "Onboard or add this external vendor to the system first." : "Cancel Acceptance"}
+                      onClick={() => {
+                        if (s.isExternalVendor) return;
+                        openModal('reject', s);
+                      }}
+                      disabled={Boolean(s.isExternalVendor)}
+                      style={s.isExternalVendor ? { opacity: 0.5, cursor: 'not-allowed', pointerEvents: 'auto' } : undefined}
                     >
                       <X size={15} />
                     </button>
@@ -4733,6 +4849,24 @@ export default function QuotationsPage() {
             />
           </div>
           <div className="flex flex-wrap items-center gap-2.5 justify-end shrink-0 sm:ml-auto">
+            {/* Vendor Source Filter Dropdown */}
+            <div className="relative min-w-[190px]">
+              <Filter size={16} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+              <select
+                className="h-11 w-full appearance-none rounded-xl border border-input bg-card pl-10 pr-9 text-sm font-medium text-foreground shadow-xs transition-colors hover:bg-accent/50 focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 cursor-pointer"
+                value={vendorSourceFilter}
+                onChange={(e) => {
+                  setVendorSourceFilter(e.target.value as 'ALL' | 'REGISTERED' | 'EXTERNAL');
+                  setListingPage(1);
+                }}
+                aria-label="Filter by vendor source"
+              >
+                <option value="ALL">All Vendors</option>
+                <option value="REGISTERED">Registered Vendors</option>
+                <option value="EXTERNAL">External Vendor Quotes</option>
+              </select>
+            </div>
+
             {/* Status Filter Dropdown matching RFQ Page */}
             <div className="relative min-w-[190px]">
               <Filter size={16} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
@@ -4756,12 +4890,13 @@ export default function QuotationsPage() {
               </select>
             </div>
 
-            {(statusFilter || search) && (
+            {(statusFilter || search || vendorSourceFilter !== 'ALL') && (
               <Button
                 variant="outline"
                 size="sm"
                 onClick={() => {
                   setStatusFilter(null);
+                  setVendorSourceFilter('ALL');
                   setSearch('');
                   setListingPage(1);
                 }}
@@ -5156,6 +5291,40 @@ export default function QuotationsPage() {
         data={actionSuccessModalData}
         onClose={() => setActionSuccessModalData(null)}
       />
+
+      {quotBudgetValidation && pendingQuotAcceptArgs && (
+        <BudgetExceededModal
+          isOpen={true}
+          onClose={() => {
+            setQuotBudgetValidation(null);
+            setPendingQuotAcceptArgs(null);
+          }}
+          validation={quotBudgetValidation}
+          documentType="QUOTATION_AWARD"
+          amount={Number((pendingQuotAcceptArgs.quotation as any).totalPriceNum ?? (pendingQuotAcceptArgs.quotation as any).totalPrice ?? 0)}
+          currency={pendingQuotAcceptArgs.quotation.currency || 'KES'}
+          onOverrideProceed={(reason) => {
+            const args = pendingQuotAcceptArgs;
+            setQuotBudgetValidation(null);
+            setPendingQuotAcceptArgs(null);
+            closeModal();
+            const overrideComment = args.comment
+              ? `${args.comment}\n[Budget Override: ${reason}]`
+              : `[Budget Override: ${reason}]`;
+            executeUpdateQuotationStatus(
+              args.id,
+              args.apiStatus,
+              overrideComment,
+              args.displayStatus,
+              args.previousStatus,
+              args.quotation,
+              args.type,
+              undefined,
+              args.returnTarget
+            );
+          }}
+        />
+      )}
     </PageFrame>
   );
 }

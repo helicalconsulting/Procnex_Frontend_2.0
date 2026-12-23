@@ -1880,6 +1880,75 @@ async function deleteSupplierClass(id: string): Promise<void> {
   }
 }
 
+export interface TenderLineItem {
+  itemName: string;
+  description?: string;
+  quantity: number;
+  uom: string;
+  estimatedUnitPrice?: number;
+}
+
+export interface TenderEvalSubParameter {
+  name: string;
+  maxScore: number;
+}
+
+export interface TenderEvalParameter {
+  name: string;
+  weightage: number;
+  subParameters: TenderEvalSubParameter[];
+}
+
+export interface TenderEvalCategory {
+  name: string;
+  weightage: number;
+  enabled: boolean;
+  parameters: TenderEvalParameter[];
+}
+
+export interface ExtractedTenderStructure {
+  name: string;
+  title: string;
+  description: string;
+  department: string;
+  currency: string;
+  paymentTerms: string;
+  deliveryLocation: string;
+  bidSecurityAmount: string;
+  businessRequirements: string;
+  lineItems: TenderLineItem[];
+  evaluationCategories: TenderEvalCategory[];
+  requiredDocuments: string[];
+  extractedRawText: string;
+  sourceFileName: string;
+  aiUsed?: boolean;
+  aiError?: string;
+}
+
+export interface CompanyTenderTemplate {
+  id: string;
+  companyCode: string;
+  name: string;
+  description?: string | null;
+  title?: string | null;
+  department?: string | null;
+  currency?: string | null;
+  paymentTerms?: string | null;
+  deliveryLocation?: string | null;
+  bidSecurityAmount?: string | null;
+  businessRequirements?: string | null;
+  notes?: string | null;
+  lineItems: TenderLineItem[];
+  evaluationCategories: TenderEvalCategory[];
+  requiredDocuments: string[];
+  sourceFileName?: string | null;
+  extractedRawText?: string | null;
+  isDefault: boolean;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export const companySettingsService = {
   listItemClasses,
   createItemClass,
@@ -2023,6 +2092,39 @@ export const companySettingsService = {
   triggerDocumentOcr: USE_MOCK ? mockTriggerDocumentOcr : apiTriggerDocumentOcr,
   getDocumentOcrStatus: USE_MOCK ? mockGetDocumentOcrStatus : apiGetDocumentOcrStatus,
   saveDocumentOcrText: USE_MOCK ? mockSaveDocumentOcrText : apiSaveDocumentOcrText,
+  // Tender Settings (OCR-Structured Tender Templates)
+  listTenderTemplates: async (): Promise<CompanyTenderTemplate[]> => {
+    const data = await apiRequest<{ templates: CompanyTenderTemplate[] }>('/company-settings/tender-templates', {
+      cacheTtlMs: 0,
+    });
+    return data.templates || [];
+  },
+  extractTenderTemplateOcr: async (file: File): Promise<ExtractedTenderStructure> => {
+    const formData = new FormData();
+    formData.append('document', file);
+    const data = await apiRequest<{ extracted: ExtractedTenderStructure }>('/company-settings/tender-templates/extract-ocr', {
+      method: 'POST',
+      body: formData,
+    });
+    return data.extracted;
+  },
+  createTenderTemplate: async (payload: Partial<CompanyTenderTemplate>): Promise<CompanyTenderTemplate> => {
+    const data = await apiRequest<{ template: CompanyTenderTemplate }>('/company-settings/tender-templates', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return data.template;
+  },
+  updateTenderTemplate: async (id: string, payload: Partial<CompanyTenderTemplate>): Promise<CompanyTenderTemplate> => {
+    const data = await apiRequest<{ template: CompanyTenderTemplate }>(`/company-settings/tender-templates/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+    return data.template;
+  },
+  deleteTenderTemplate: async (id: string): Promise<void> => {
+    await apiRequest(`/company-settings/tender-templates/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
   // Contract Templates (Company Settings)
   listContractTemplates: USE_MOCK ? mockListContractTemplates : apiListContractTemplates,
   getContractTemplate: USE_MOCK ? mockGetContractTemplate : apiGetContractTemplate,

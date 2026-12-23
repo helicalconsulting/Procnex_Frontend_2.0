@@ -1,17 +1,109 @@
-/**
- * RepNex AI Service — Deprecated in favor of Procnex AI Reports Generator Engine
- */
+import { apiRequest } from '../api/client';
+
+export interface RepnexColumnMeta {
+  type?: string;
+  role?: 'dimension' | 'metric' | 'date' | string;
+  is_numeric?: boolean;
+  is_date?: boolean;
+  label?: string;
+  [key: string]: unknown;
+}
+
+export interface RepnexTenantInfo {
+  external_tenant_id?: string;
+  org_id?: string;
+  company_name?: string;
+  connection_id?: string;
+  database?: string;
+  db_type?: string;
+  tables_count?: number;
+  [key: string]: unknown;
+}
+
+export interface RepnexQueryResult {
+  type?: string;
+  message?: string;
+  rows?: Record<string, unknown>[] | null;
+  columns?: string[] | null;
+  rows_returned?: number | null;
+  execution_time_ms?: number | null;
+  summary?: string | null;
+  insights?: string | string[] | null;
+  suggestions?: string[] | null;
+  generated_sql?: string | null;
+  sql?: string | null;
+  col_meta?: Record<string, RepnexColumnMeta> | null;
+  tenant?: RepnexTenantInfo | null;
+  session_id?: string | null;
+  error?: string | null;
+  [key: string]: unknown;
+}
+
+export interface RepnexUsageResult {
+  company_id?: string;
+  days?: number;
+  total_queries?: number;
+  total_tokens?: number;
+  total_cost?: number;
+  users?: Array<Record<string, unknown>>;
+  [key: string]: unknown;
+}
 
 export interface ChatMessage {
   id: string;
   sender: 'user' | 'repnex';
   text: string;
+  question?: string;
   timestamp: string;
   status?: 'sending' | 'sent' | 'error';
+  result?: RepnexQueryResult;
+  animate?: boolean;
+  savedState?: 'saved' | 'dismissed';
+  feedback?: 'helpful' | 'partial' | 'not_helpful';
 }
 
 export const repnexService = {
-  async sendMessage(userMessage: string): Promise<string> {
-    return `[Procnex AI Engine]: RepNex AI has been replaced by the native Procnex AI Reports & Chat Engine. Please use the main Procnex AI Assistant for all analytics and reports. Query: "${userMessage}"`;
+  /**
+   * Sends a natural-language analytics question to Procnex's backend /api/ai/query.
+   * Tenant (companyId/tenantId) and user attribution are derived strictly from the server-side JWT.
+   */
+  async askQuery(question: string, sessionId?: string): Promise<RepnexQueryResult> {
+    return apiRequest<RepnexQueryResult>('/ai/query', {
+      method: 'POST',
+      timeoutMs: 60000,
+      body: JSON.stringify({
+        question,
+        ...(sessionId ? { sessionId } : {}),
+      }),
+    });
+  },
+
+  /**
+   * Fetches Repnex AI usage metrics for the logged-in user's company.
+   */
+  async getUsage(days = 30): Promise<RepnexUsageResult> {
+    return apiRequest<RepnexUsageResult>(`/ai/usage?days=${encodeURIComponent(String(days))}`, {
+      method: 'GET',
+      cacheTtlMs: 0,
+    });
+  },
+
+  /**
+   * Admin-only: refresh/sync the company DB schema in Repnex.
+   */
+  async syncSchema(discover = false): Promise<{ tenantId?: string; schemaSynced?: boolean; tablesCount?: number }> {
+    return apiRequest<{ tenantId?: string; schemaSynced?: boolean; tablesCount?: number }>('/ai/sync', {
+      method: 'POST',
+      body: JSON.stringify({ discover }),
+    });
+  },
+
+  /**
+   * Admin-only: manually sync/register the company tenant in Repnex.
+   */
+  async syncTenant(): Promise<{ companyId: string; orgId?: string; synced: boolean }> {
+    return apiRequest<{ companyId: string; orgId?: string; synced: boolean }>('/ai/tenant/sync', {
+      method: 'POST',
+    });
   },
 };
