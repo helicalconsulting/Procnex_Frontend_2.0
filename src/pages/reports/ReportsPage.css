@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════════════
-   Procnex AI Reports Page Styles
+   Procnex AI Reports Page Styles (Light + Dark Dual Theme)
    ═══════════════════════════════════════════════════════════ */
 
 .procnex-reports-container {
@@ -7,4 +7,227 @@
   min-height: 100%;
   padding: 0;
   margin: 0;
+}
+
+/* ── Dark Mode Scoped Theme for Repnex AI Chat & Modals ── */
+.repnex-dark {
+  color-scheme: dark;
+  color: #e2e8f0;
+  border-color: rgba(51, 65, 85, 0.85) !important;
+}
+
+/* Primary white surfaces -> deep slate */
+.repnex-dark .bg-white,
+.repnex-dark .bg-white\/95,
+.repnex-dark .bg-white\/90,
+.repnex-dark .bg-white\/85 {
+  background-color: #0f172a !important;
+}
+
+/* Subtle gray card/header surfaces -> midnight slate */
+.repnex-dark .bg-slate-50,
+.repnex-dark .bg-slate-50\/90,
+.repnex-dark .bg-slate-50\/80,
+.repnex-dark .bg-slate-50\/70,
+.repnex-dark .bg-slate-50\/60,
+.repnex-dark .bg-slate-50\/50,
+.repnex-dark .bg-slate-50\/40 {
+  background-color: #111c33 !important;
+}
+
+.repnex-dark .bg-slate-100,
+.repnex-dark .bg-slate-100\/90,
+.repnex-dark .bg-slate-200\/70 {
+  background-color: #1e293b !important;
+}
+
+/* Borders */
+.repnex-dark .border-slate-100,
+.repnex-dark .border-slate-200,
+.repnex-dark .border-slate-200\/90,
+.repnex-dark .border-slate-200\/80,
+.repnex-dark .border-slate-200\/70,
+.repnex-dark .border-slate-300 {
+  border-color: #24324a !important;
+}
+
+.repnex-dark .border-blue-100,
+.repnex-dark .border-blue-200,
+.repnex-dark .border-blue-200\/90,
+.repnex-dark .border-blue-200\/80,
+.repnex-dark .border-blue-200\/70 {
+  border-color: rgba(59, 130, 246, 0.35) !important;
+}
+
+.repnex-dark .border-emerald-200,
+.repnex-dark .border-emerald-200\/90 {
+  border-color: rgba(16, 185, 129, 0.35) !important;
+}
+
+.repnex-dark .border-rose-200 {
+  border-color: rgba(244, 63, 94, 0.35) !important;
+}
+
+.repnex-dark .border-amber-200 {
+  border-color: rgba(245, 158, 11, 0.35) !important;
+}
+
+/* Dividers */
+.repnex-dark .divide-slate-100 > :not(:first-child),
+.repnex-dark .divide-slate-200 > :not(:first-child) {
+  border-color: #1e293b !important;
+}
+
+/* Typography */
+.repnex-dark .text-slate-900 {
+  color: #f8fafc !important;
+}
+.repnex-dark .text-slate-800 {
+  color: #e2e8f0 !important;
+}
+.repnex-dark .text-slate-700 {
+  color: #cbd5e1 !important;
+}
+.repnex-dark .text-slate-600 {
+  color: #94a3b8 !important;
+}
+.repnex-dark .text-slate-500 {
+  color: #8294ad !important;
+}
+.repnex-dark .text-slate-400 {
+  color: #64748b !important;
+}
+
+.repnex-dark .text-blue-900 {
+  color: #bfdbfe !important;
+}
+.repnex-dark .text-blue-800,
+.repnex-dark .text-blue-700 {
+  color: #93c5fd !important;
+}
+.repnex-dark .text-blue-600 {
+  color: #60a5fa !important;
+}
+.repnex-dark .text-emerald-800,
+.repnex-dark .text-emerald-700 {
+  color: #6ee7b7 !important;
+}
+.repnex-dark .text-amber-800 {
+  color: #fcd34d !important;
+}
+.repnex-dark .text-rose-600,
+.repnex-dark .text-rose-500 {
+  color: #fda4af !important;
+}
+.repnex-dark .text-red-700 {
+  color: #fca5a5 !important;
+}
+.repnex-dark .text-indigo-600 {
+  color: #a5b4fc !important;
+}
+.repnex-dark .text-sky-600 {
+  color: #7dd3fc !important;
+}
+.repnex-dark .text-purple-600 {
+  color: #d8b4fe !important;
+}
+
+/* Soft tinted pill / badge backgrounds */
+.repnex-dark .bg-blue-50,
+.repnex-dark .bg-blue-50\/70,
+.repnex-dark .bg-blue-50\/60,
+.repnex-dark .bg-blue-50\/40 {
+  background-color: rgba(37, 99, 235, 0.16) !important;
+}
+
+.repnex-dark .bg-indigo-50 {
+  background-color: rgba(99, 102, 241, 0.16) !important;
+}
+
+.repnex-dark .bg-sky-50 {
+  background-color: rgba(14, 165, 233, 0.16) !important;
+}
+
+.repnex-dark .bg-purple-50 {
+  background-color: rgba(168, 85, 247, 0.16) !important;
+}
+
+.repnex-dark .bg-emerald-50,
+.repnex-dark .bg-emerald-50\/90,
+.repnex-dark .bg-emerald-50\/60 {
+  background-color: rgba(16, 185, 129, 0.14) !important;
+}
+
+.repnex-dark .bg-amber-50 {
+  background-color: rgba(245, 158, 11, 0.14) !important;
+}
+
+.repnex-dark .bg-rose-50,
+.repnex-dark .bg-rose-50\/70,
+.repnex-dark .bg-rose-100,
+.repnex-dark .bg-rose-100\/80 {
+  background-color: rgba(244, 63, 94, 0.15) !important;
+}
+
+.repnex-dark .bg-red-50 {
+  background-color: rgba(239, 68, 68, 0.15) !important;
+}
+
+.repnex-dark .bg-gradient-to-r.from-blue-50.to-indigo-50 {
+  background: linear-gradient(90deg, rgba(37, 99, 235, 0.22) 0%, rgba(79, 70, 229, 0.22) 100%) !important;
+}
+
+.repnex-dark .bg-gradient-to-r.from-rose-50\/80.via-white.to-rose-50\/50 {
+  background: linear-gradient(90deg, rgba(244, 63, 94, 0.14) 0%, #0f172a 50%, rgba(244, 63, 94, 0.1) 100%) !important;
+}
+
+/* Hover states */
+.repnex-dark .hover\:bg-slate-50:hover,
+.repnex-dark .hover\:bg-slate-100:hover,
+.repnex-dark .hover\:bg-slate-200:hover,
+.repnex-dark .hover\:bg-slate-200\/70:hover,
+.repnex-dark .hover\:bg-white:hover {
+  background-color: #1e293b !important;
+}
+
+.repnex-dark .hover\:bg-blue-50:hover,
+.repnex-dark .hover\:bg-blue-50\/70:hover,
+.repnex-dark .hover\:bg-blue-50\/60:hover,
+.repnex-dark .hover\:bg-blue-50\/40:hover,
+.repnex-dark .hover\:bg-blue-100\/80:hover {
+  background-color: rgba(37, 99, 235, 0.24) !important;
+}
+
+/* Inputs, selects, textareas */
+.repnex-dark input,
+.repnex-dark select,
+.repnex-dark textarea {
+  color: #f1f5f9 !important;
+}
+
+.repnex-dark input::placeholder,
+.repnex-dark textarea::placeholder {
+  color: #64748b !important;
+}
+
+.repnex-dark select option {
+  background-color: #0f172a;
+  color: #f1f5f9;
+}
+
+/* Typewriter cursor visibility in dark mode */
+.repnex-dark .typewriter-cursor {
+  background-color: #60a5fa;
+}
+
+/* Recharts tooltip readability in dark mode */
+.repnex-dark .recharts-default-tooltip {
+  background-color: #0f172a !important;
+  border-color: #334155 !important;
+  color: #f1f5f9 !important;
+}
+
+.repnex-dark .recharts-tooltip-label,
+.repnex-dark .recharts-tooltip-item {
+  color: #e2e8f0 !important;
 }

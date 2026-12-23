@@ -30,6 +30,8 @@ import {
   Brain,
   CheckCircle2,
   SlidersHorizontal,
+  Sun,
+  Moon,
 } from 'lucide-react';
 import {
   repnexService,
@@ -38,6 +40,7 @@ import {
   type RepnexUsageResult,
 } from '../../services/repnexService';
 import { useAuth } from '../../hooks/useAuth';
+import { useTheme } from '../../context/ThemeContext';
 import { TypewriterText } from './TypewriterText';
 import { RepnexMarkdown } from './RepnexMarkdown';
 import { ResponsePresentation } from './ResponsePresentation';
@@ -109,6 +112,7 @@ const RepnexMark: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' })
 
 export const RepnexAiAnalytics: React.FC = () => {
   const { user } = useAuth();
+  const { isDark, toggleTheme } = useTheme();
   const displayName = useMemo(
     () => formatFirstName(user?.fullName || user?.username || null),
     [user?.fullName, user?.username]
@@ -421,10 +425,13 @@ export const RepnexAiAnalytics: React.FC = () => {
 
   return (
     <div
-      className="relative flex flex-col w-full min-h-[calc(100vh-120px)] rounded-2xl overflow-hidden border border-slate-200/80"
+      className={`repnex-ai-shell relative flex flex-col w-full min-h-[calc(100vh-120px)] rounded-2xl overflow-hidden border ${
+        isDark ? 'repnex-dark border-slate-700/80' : 'border-slate-200/80'
+      }`}
       style={{
-        background:
-          'radial-gradient(circle at 18% 12%, rgba(219, 234, 254, 0.55) 0%, transparent 45%), radial-gradient(circle at 86% 24%, rgba(224, 242, 254, 0.55) 0%, transparent 42%), linear-gradient(180deg, #f6f8fc 0%, #f1f5fb 100%)',
+        background: isDark
+          ? 'radial-gradient(circle at 18% 12%, rgba(37, 99, 235, 0.22) 0%, transparent 45%), radial-gradient(circle at 86% 24%, rgba(14, 165, 233, 0.14) 0%, transparent 42%), linear-gradient(180deg, #070d1a 0%, #0b1222 100%)'
+          : 'radial-gradient(circle at 18% 12%, rgba(219, 234, 254, 0.55) 0%, transparent 45%), radial-gradient(circle at 86% 24%, rgba(224, 242, 254, 0.55) 0%, transparent 42%), linear-gradient(180deg, #f6f8fc 0%, #f1f5fb 100%)',
       }}
     >
       {/* Top Floating Context Bar (matching Screenshot 1–4 top-left DB pill + subtle actions) */}
@@ -444,6 +451,15 @@ export const RepnexAiAnalytics: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={(e) => toggleTheme(e)}
+            title={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+            className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white/90 px-3 py-1 text-xs font-medium text-slate-600 hover:bg-white hover:text-slate-900 shadow-2xs transition"
+          >
+            {isDark ? <Sun className="h-3.5 w-3.5 text-amber-400" /> : <Moon className="h-3.5 w-3.5 text-slate-600" />}
+            {isDark ? 'Light' : 'Dark'}
+          </button>
           <button
             type="button"
             onClick={handleToggleUsage}

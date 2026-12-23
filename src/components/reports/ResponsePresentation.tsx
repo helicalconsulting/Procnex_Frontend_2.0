@@ -43,6 +43,7 @@ import {
   ArrowLeft,
 } from 'lucide-react';
 import type { RepnexQueryResult } from '../../services/repnexService';
+import { useTheme } from '../../context/ThemeContext';
 import { TypewriterText } from './TypewriterText';
 import { RepnexMarkdown, parseExecutiveSummary } from './RepnexMarkdown';
 
@@ -156,6 +157,7 @@ export const ResponsePresentation: React.FC<ResponsePresentationProps> = ({
   onSaveReport,
   onAskFollowUp,
 }) => {
+  const { isDark } = useTheme();
   const rows = useMemo(() => (Array.isArray(result.rows) ? result.rows : []), [result.rows]);
   const allColumns = useMemo(() => {
     if (Array.isArray(result.columns) && result.columns.length > 0) return result.columns;
@@ -681,7 +683,7 @@ export const ResponsePresentation: React.FC<ResponsePresentationProps> = ({
       >
         <div
           onClick={(e) => e.stopPropagation()}
-          className="stream-reveal w-full max-w-3xl rounded-3xl border border-slate-200 bg-white shadow-2xl overflow-hidden"
+          className={`repnex-ai-shell ${isDark ? 'repnex-dark' : ''} stream-reveal w-full max-w-3xl rounded-3xl border border-slate-200 bg-white shadow-2xl overflow-hidden`}
         >
           {/* Header */}
           <div className="flex items-center justify-between gap-4 border-b border-slate-100 px-6 py-4">
@@ -814,7 +816,7 @@ export const ResponsePresentation: React.FC<ResponsePresentationProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-3 sm:p-6">
-      <div className="flex h-[90vh] w-full max-w-7xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+      <div className={`repnex-ai-shell ${isDark ? 'repnex-dark' : ''} flex h-[90vh] w-full max-w-7xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl`}>
         {/* Modal Header */}
         <div className="flex items-center justify-between gap-4 border-b border-slate-200 bg-slate-50/80 px-5 py-3.5">
           <div className="flex items-center gap-3 min-w-0">
@@ -1072,7 +1074,7 @@ export const ResponsePresentation: React.FC<ResponsePresentationProps> = ({
 
                   {/* Interactive Recharts Chart Area */}
                   <div className="stream-reveal-5 rounded-xl border border-slate-200 bg-white p-4">
-                    {renderChart(320, false)}
+                    {renderChart(320, isDark)}
                   </div>
 
                   {/* Related DB Fields Split Panel */}
