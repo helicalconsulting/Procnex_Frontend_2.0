@@ -35,6 +35,12 @@ import {
   Sun,
   Moon,
   GripVertical,
+  TrendingUp,
+  ShieldCheck,
+  Sliders,
+  GitMerge,
+  ArrowRight,
+  ArrowLeft,
 } from 'lucide-react';
 import type { RepnexQueryResult } from '../../services/repnexService';
 import { TypewriterText } from './TypewriterText';
@@ -192,6 +198,7 @@ export const ResponsePresentation: React.FC<ResponsePresentationProps> = ({
     [yAxisCandidates]
   );
 
+  const [viewMode, setViewMode] = useState<'hub' | 'explorer'>('hub');
   const [activeTab, setActiveTab] = useState<ActiveTab>('charts');
   const [chartType, setChartType] = useState<ChartType>('bar');
   const [xAxis, setXAxis] = useState<string>(defaultXAxis);
@@ -294,6 +301,14 @@ export const ResponsePresentation: React.FC<ResponsePresentationProps> = ({
   const parsedInsights = useMemo(() => parseExecutiveSummary(summaryText), [summaryText]);
   const sqlText = result.sql || result.generated_sql || '';
   const verifySqlText = sqlText ? buildVerificationQuery(sqlText, result) : '';
+
+  // Reset to Screenshot 5 Hub Launcher Modal whenever a new message opens
+  React.useEffect(() => {
+    if (isOpen) {
+      setViewMode('hub');
+      setDeckOpen(false);
+    }
+  }, [isOpen, question, result]);
 
   if (!isOpen) return null;
 
@@ -596,21 +611,232 @@ export const ResponsePresentation: React.FC<ResponsePresentationProps> = ({
     );
   }
 
+  // ── SCREENSHOT 5: Visual Representation Hub Launcher Modal ──
+  if (viewMode === 'hub') {
+    const openTab = (tab: ActiveTab) => {
+      setActiveTab(tab);
+      setViewMode('explorer');
+    };
+    const hubCards = [
+      {
+        id: 'charts',
+        title: 'Charts & Visuals',
+        desc: 'Interactive Bar, Area & Donut charts with KPIs',
+        icon: BarChart3,
+        iconBg: 'bg-blue-50 text-blue-600',
+        onClick: () => openTab('charts'),
+        disabled: false,
+      },
+      {
+        id: 'table',
+        title: `Data Table (${rows.length})`,
+        desc: 'Search, filter, sort & customize columns',
+        icon: Table2,
+        iconBg: 'bg-indigo-50 text-indigo-600',
+        onClick: () => openTab('table'),
+        disabled: false,
+      },
+      {
+        id: 'insights',
+        title: 'Executive Insights',
+        desc: 'Key findings, Pareto analysis & data audit',
+        icon: TrendingUp,
+        iconBg: 'bg-emerald-50 text-emerald-600',
+        onClick: () => openTab('insights'),
+        disabled: false,
+      },
+      {
+        id: 'sql',
+        title: 'SQL Query',
+        desc: 'Inspect & copy the executed database query',
+        icon: Code2,
+        iconBg: 'bg-sky-50 text-sky-600',
+        onClick: () => openTab('sql'),
+        disabled: false,
+      },
+      {
+        id: 'audit',
+        title: 'Security Audit',
+        desc: 'Security firewall & execution verification',
+        icon: ShieldCheck,
+        iconBg: 'bg-emerald-50/60 text-emerald-400',
+        onClick: () => {},
+        disabled: true,
+      },
+      {
+        id: 'export',
+        title: 'Save & Export',
+        desc: 'Save Report, CSV, Excel, JSON, PPTX & Print',
+        icon: Download,
+        iconBg: 'bg-purple-50 text-purple-600',
+        onClick: () => openTab('table'),
+        disabled: false,
+      },
+    ];
+
+    return (
+      <div
+        className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 backdrop-blur-sm p-4"
+        onClick={onClose}
+      >
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="stream-reveal w-full max-w-3xl rounded-3xl border border-slate-200 bg-white shadow-2xl overflow-hidden"
+        >
+          {/* Header */}
+          <div className="flex items-center justify-between gap-4 border-b border-slate-100 px-6 py-4">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-blue-50 text-blue-600">
+                <Sparkles className="h-5 w-5" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <h2 className="text-base font-bold text-slate-900">Visual Representation</h2>
+                  <span className="rounded-full bg-blue-50 border border-blue-200/70 px-2.5 py-0.5 text-[11px] font-bold text-blue-700">
+                    {rows.length} rows
+                  </span>
+                </div>
+                <p className="truncate text-xs text-slate-500 mt-0.5">{question}</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="flex h-9 w-9 items-center justify-center rounded-full border border-slate-200 text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition"
+              aria-label="Close"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          {/* Body */}
+          <div className="p-6 space-y-5">
+            <div>
+              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-3">
+                Select What You Want To See
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                {hubCards.map((card) => {
+                  const Icon = card.icon;
+                  return (
+                    <button
+                      key={card.id}
+                      type="button"
+                      disabled={card.disabled}
+                      onClick={card.onClick}
+                      className={`group flex items-start gap-3 rounded-2xl border p-4 text-left transition ${
+                        card.disabled
+                          ? 'border-dashed border-slate-200 bg-slate-50/40 opacity-55 cursor-not-allowed'
+                          : 'border-slate-200 bg-slate-50/50 hover:border-blue-300 hover:bg-blue-50/40 hover:shadow-sm'
+                      }`}
+                    >
+                      <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${card.iconBg}`}>
+                        <Icon className="h-4 w-4" />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-slate-900 group-hover:text-blue-700 transition">
+                          {card.title}
+                        </div>
+                        <div className="mt-0.5 text-[11px] leading-snug text-slate-500">
+                          {card.desc}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Full-Width Present Executive Deck Banner */}
+            <button
+              type="button"
+              onClick={() => {
+                setDeckSlide(0);
+                setDeckOpen(true);
+              }}
+              className="flex w-full items-center justify-between gap-4 rounded-2xl border border-dashed border-rose-200 bg-gradient-to-r from-rose-50/80 via-white to-rose-50/50 px-5 py-4 text-left hover:border-rose-300 hover:from-rose-50 transition"
+            >
+              <div className="flex items-center gap-3.5">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-100 text-rose-500">
+                  <Presentation className="h-5 w-5" />
+                </span>
+                <div>
+                  <div className="text-sm font-bold text-rose-500">Present Executive Deck</div>
+                  <div className="text-xs text-slate-500">
+                    Launch fullscreen boardroom slide deck with interactive charts &amp; PowerPoint export
+                  </div>
+                </div>
+              </div>
+              <span className="inline-flex items-center gap-1 rounded-xl bg-rose-100/80 px-3.5 py-2 text-xs font-semibold text-rose-500 shrink-0">
+                Launch Deck <ArrowRight className="h-3.5 w-3.5" />
+              </span>
+            </button>
+
+            {/* Enterprise Product Roadmap Strip */}
+            <div>
+              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2.5">
+                Enterprise Product Roadmap (Coming Soon)
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                {[
+                  { title: 'Growth Advisory', desc: 'AI margin & liquidity levers', icon: Sparkles },
+                  { title: 'What-If Scenarios', desc: 'Financial sensitivity simulator', icon: Sliders },
+                  { title: 'Merge DBs', desc: 'Cross-database federation', icon: GitMerge },
+                ].map((rm) => {
+                  const Icon = rm.icon;
+                  return (
+                    <div
+                      key={rm.title}
+                      className="flex items-start justify-between gap-2 rounded-2xl border border-slate-100 bg-slate-50/60 p-3 opacity-70"
+                    >
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white border border-slate-200/70 text-slate-400">
+                          <Icon className="h-3.5 w-3.5" />
+                        </span>
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-slate-600 truncate">{rm.title}</div>
+                          <div className="text-[10px] text-slate-400 truncate">{rm.desc}</div>
+                        </div>
+                      </div>
+                      <span className="rounded bg-slate-200/70 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-slate-500 shrink-0">
+                        Roadmap
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-3 sm:p-6">
       <div className="flex h-[90vh] w-full max-w-7xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
         {/* Modal Header */}
         <div className="flex items-center justify-between gap-4 border-b border-slate-200 bg-slate-50/80 px-5 py-3.5">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <span className="inline-flex items-center gap-1 rounded-md bg-blue-600 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
-                <BarChart3 className="h-3 w-3" /> Visual Representation
-              </span>
-              <span className="text-xs text-slate-500">
-                {rows.length} rows • {visibleColumns.length} visible fields
-              </span>
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setViewMode('hub')}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 shrink-0 transition"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              Back
+            </button>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="inline-flex items-center gap-1 rounded-md bg-blue-600 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
+                  <BarChart3 className="h-3 w-3" /> Visual Representation
+                </span>
+                <span className="text-xs text-slate-500">
+                  {rows.length} rows • {visibleColumns.length} visible fields
+                </span>
+              </div>
+              <h2 className="mt-0.5 truncate text-sm font-semibold text-slate-900">{question}</h2>
             </div>
-            <h2 className="mt-1 truncate text-sm font-semibold text-slate-900">{question}</h2>
           </div>
           <button
             type="button"
