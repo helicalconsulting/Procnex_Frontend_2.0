@@ -466,32 +466,75 @@ export const RepnexAiAnalytics: React.FC = () => {
       </div>
 
       {/* Optional Usage Banner */}
-      {showUsage && (
-        <div className="mx-5 mb-2 rounded-2xl border border-blue-200/80 bg-white/85 px-4 py-2.5 text-xs text-slate-700 flex flex-wrap items-center gap-6 shadow-2xs">
-          {usageLoading ? (
-            <span className="inline-flex items-center gap-1.5 text-blue-700">
-              <RefreshCw className="h-3.5 w-3.5 animate-spin" /> Loading usage metrics...
-            </span>
-          ) : usage ? (
-            <>
-              <span className="inline-flex items-center gap-1.5 font-semibold text-blue-900">
-                <Database className="h-3.5 w-3.5" /> Last {usage.days ?? 30} days
+      {showUsage && (() => {
+        const s = usage?.summary;
+        const queriesCount = s?.queries ?? usage?.total_queries ?? 0;
+        const tokensCount = s?.total_tokens ?? usage?.total_tokens ?? 0;
+        const costUsd = s?.cost_usd ?? usage?.total_cost ?? 0;
+        const avgLatency = s?.avg_latency_ms ?? 0;
+        const errorsCount = s?.error_count ?? 0;
+        const usageUsers = Array.isArray(usage?.users) ? usage.users : [];
+        return (
+          <div className="mx-5 mb-2 rounded-2xl border border-blue-200/80 bg-white/95 px-4 py-3 text-xs text-slate-700 shadow-sm space-y-2.5 stream-reveal">
+            {usageLoading ? (
+              <span className="inline-flex items-center gap-1.5 text-blue-700">
+                <RefreshCw className="h-3.5 w-3.5 animate-spin" /> Loading usage metrics...
               </span>
-              {usage.total_queries !== undefined && (
-                <span>Queries: <strong>{usage.total_queries}</strong></span>
-              )}
-              {usage.total_tokens !== undefined && (
-                <span>Tokens: <strong>{usage.total_tokens.toLocaleString()}</strong></span>
-              )}
-              {usage.total_cost !== undefined && (
-                <span>Cost: <strong>${Number(usage.total_cost).toFixed(4)}</strong></span>
-              )}
-            </>
-          ) : (
-            <span className="text-slate-500">Usage data unavailable right now.</span>
-          )}
-        </div>
-      )}
+            ) : usage ? (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div className="flex flex-wrap items-center gap-4">
+                    <span className="inline-flex items-center gap-1.5 font-bold text-blue-900">
+                      <Database className="h-3.5 w-3.5 text-blue-600" />
+                      {usage.company_name || usage.external_tenant_id || connectedDb.name}
+                      <span className="font-normal text-slate-400">· Last {usage.days ?? 30} days</span>
+                    </span>
+                    <span className="rounded-lg bg-slate-50 border border-slate-200 px-2.5 py-1">
+                      Queries: <strong className="text-slate-900">{Number(queriesCount).toLocaleString()}</strong>
+                    </span>
+                    <span className="rounded-lg bg-slate-50 border border-slate-200 px-2.5 py-1">
+                      Tokens: <strong className="text-slate-900">{Number(tokensCount).toLocaleString()}</strong>
+                    </span>
+                    <span className="rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-1 text-amber-800">
+                      Cost: <strong>${Number(costUsd).toFixed(6)}</strong>
+                    </span>
+                    <span className="rounded-lg bg-slate-50 border border-slate-200 px-2.5 py-1">
+                      Avg Latency: <strong className="text-slate-900">{Math.round(Number(avgLatency))} ms</strong>
+                    </span>
+                    <span className="rounded-lg bg-slate-50 border border-slate-200 px-2.5 py-1">
+                      Errors: <strong className={errorsCount > 0 ? 'text-rose-600' : 'text-emerald-700'}>{errorsCount}</strong>
+                    </span>
+                  </div>
+                  {usage.database && (
+                    <span className="rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700">
+                      DB: {usage.database}
+                    </span>
+                  )}
+                </div>
+
+                {usageUsers.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
+                    <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Users:</span>
+                    {usageUsers.map((u, idx) => (
+                      <span
+                        key={u.user_id || u.email || idx}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[11px]"
+                      >
+                        <strong className="text-slate-800">{u.name || u.email || 'User'}</strong>
+                        <span className="text-slate-500">
+                          {u.queries ?? 0} queries · {Number(u.total_tokens ?? 0).toLocaleString()} tok · ${Number(u.cost_usd ?? 0).toFixed(5)}
+                        </span>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </>
+            ) : (
+              <span className="text-slate-500">Usage data unavailable right now.</span>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Main Content Area */}
       {isEmpty ? (

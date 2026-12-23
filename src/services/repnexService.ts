@@ -41,13 +41,42 @@ export interface RepnexQueryResult {
   [key: string]: unknown;
 }
 
+export interface RepnexUsageSummary {
+  queries?: number;
+  error_count?: number;
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  total_tokens?: number;
+  cost_usd?: number;
+  avg_latency_ms?: number;
+  last_query_at?: string | null;
+}
+
+export interface RepnexUsageUser {
+  user_id?: string;
+  email?: string;
+  name?: string;
+  role?: string;
+  queries?: number;
+  error_count?: number;
+  total_tokens?: number;
+  cost_usd?: number;
+  avg_latency_ms?: number;
+  last_query_at?: string | null;
+}
+
 export interface RepnexUsageResult {
+  org_id?: string;
+  external_tenant_id?: string;
+  company_name?: string;
+  database?: string;
   company_id?: string;
   days?: number;
+  summary?: RepnexUsageSummary;
   total_queries?: number;
   total_tokens?: number;
   total_cost?: number;
-  users?: Array<Record<string, unknown>>;
+  users?: RepnexUsageUser[];
   [key: string]: unknown;
 }
 
